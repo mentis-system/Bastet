@@ -20,7 +20,7 @@ from pathlib import Path
 
 from websockets.asyncio.server import serve
 from websockets.http11 import Response
-from websockets.datastructures import Headers
+from websockets.datastructures import Headers  # noqa: F401  (re-exported for tests)
 
 from core.brains import ByokBrain, EchoBrain, LocalBrain, SubscriptionBrain
 from core.state import State
