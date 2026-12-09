@@ -1,5 +1,5 @@
 feature,area,priority,original,clone,notes
-Voice conversation by name with interruption,conversation,must,yes,no,barging-in part of core loop; slice has empty/listening/thinking/speaking widget states (shell), voice itself is next step
+Voice conversation by name with interruption,conversation,must,yes,partial,browser Web Speech loop (dictation + spoken replies + barge-in stop) wired; offline Vosk/Piper providers exist behind interfaces with honest not-configured statuses on Python 3.14 (wheels missing), server path 3.11/3.12
 Text chat with images and diagrams in replies,conversation,must,yes,partial,text chat works end-to-end (slice); images/diagrams pending
 Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,partial,provider cards + local runtime probe (Ollama/LM Studio shape) work in slice; full backend wiring next
 Vendor subscription cloud brain (no key knowledge needed),business,must,no,no,our subscription service; main revenue, keys held by vendor
@@ -12,7 +12,7 @@ Money income/expense/balance/categories/graph by period,money,must,yes,no,calcul
 Memory notes with change history, memory,must,yes,no,"notes can be superseded; ask on contradiction"
 Reminders alarms timers clocks,reminders,must,yes,no,original adds screenshot; ours optional by profile
 Background big tasks with plan steps and journal,tasks,must,yes,no,step map N of M; waiting-confirm state
-Widget with avatar states and hide,ui,must,yes,partial,shell widget with orb states (idle/listening/thinking/speaking) + FAB entry; voice-driven states pending
+Widget with avatar states and hide,ui,must,yes,partial,shell widget with orb states (idle/listening/thinking/speaking) + FAB entry + voice panel (active ears/voice, speak toggle, stop); voice-driven listening state works in browser loop
 Studio settings with search and feature toggles,ui,must,yes,no,
 Characters team with own voices and speed,characters,must,yes,no,own names/voices/images only
 Owner voice verification (ours only),security,must,no,no,unique differentiator; strangers not served
@@ -47,4 +47,4 @@ GitHub git-memory as second sync module,sync,must,no,no,private repo of customer
 Phone/tablet profile cloud-brain only,profiles,must,no,no,battery friendly; sync via own server/path
 PC profile local brain plus cloud fallback,profiles,must,no,no,Ollama/llama.cpp/LM Studio/vLLM class local runtimes
 Optional own 24/7 server module on customer machine,profiles,could,no,no,replace original server product with our open module
-Modular brain/ears/voice providers per device,architecture,must,no,partial,brain providers modular (echo/subscription/byok/local) behind one interface; ears/voice next
+Modular brain/ears/voice providers per device,architecture,must,no,partial,brain (echo/subscription/byok/local) + ears (browser/vosk) + voice (browser/piper/none) all behind interfaces with select round-trips; offline wheels pending on server Python

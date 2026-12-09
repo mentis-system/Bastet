@@ -18,7 +18,7 @@
       <button type="button" class="nav-item is-active" data-view="chat">Диалог</button>
       <button type="button" class="nav-item" data-view="brain">Мозг</button>
       <button type="button" class="nav-item" data-view="stub" data-stub="S04 · Возможности">Возможности</button>
-      <button type="button" class="nav-item" data-view="stub" data-stub="S05 · Голос и персонаж">Голос и персонаж</button>
+      <button type="button" class="nav-item" data-view="voice">Голос и слух</button>
       <button type="button" class="nav-item" data-view="stub" data-stub="S07/S08 · Задачи">Задачи</button>
       <button type="button" class="nav-item" data-view="stub" data-stub="S10 · Календарь и деньги">Календарь и деньги</button>
       <button type="button" class="nav-item" data-view="stub" data-stub="S11 · Память">Память</button>
@@ -44,7 +44,13 @@
         <div class="widget card">
           <div class="orb orb-idle" id="orb" aria-hidden="true"><span class="orb-core"></span></div>
           <p class="widget-state" id="widgetState" role="status">Готово к разговору</p>
-          <p class="widget-hint">Текстовый режим среза: голос (Vosk/Piper) — следующий шаг.</p>
+          <div class="voice-widget-panel">
+            <p class="widget-hint" id="voiceWidgetHint">Голос: браузерный контур (Web Speech). Офлайн Vosk/Piper подключаются в разделе «Голос и слух».</p>
+            <div class="voice-widget-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="speakToggle">Озвучка: вкл</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="stopSpeakBtn" hidden>Стоп</button>
+            </div>
+          </div>
           <button type="button" class="btn btn-ghost btn-sm" id="clearBtn">Очистить диалог</button>
         </div>
         <div class="chat card">
@@ -53,8 +59,10 @@
             <label class="visually-hidden" for="composerInput">Ваше сообщение</label>
             <input id="composerInput" type="text" autocomplete="off"
                    placeholder="Напишите помощнику…" maxlength="2000">
+            <button type="button" class="btn btn-ghost" id="micBtn" aria-pressed="false" title="Диктовать голосом">🎙</button>
             <button type="submit" class="btn btn-primary" id="sendBtn">Отправить</button>
           </form>
+          <p class="mic-status muted" id="micStatus" role="status" hidden></p>
         </div>
       </div>
     </section>
@@ -97,6 +105,61 @@
           </div>
           <p class="form-error" id="configError" role="alert" hidden></p>
         </form>
+      </div>
+    </section>
+
+    <!-- S05 voice & hearing (ears/TTS providers, barge-in) -->
+    <section class="view" id="view-voice" aria-label="Голос и слух">
+      <p class="view-lead">Слух и голос — сменные модули. Браузерный контур (Web Speech) работает уже сейчас;
+      офлайн Vosk и Piper подключаются своими моделями, когда поставите их сами.</p>
+
+      <h2 class="subhead">Слух (распознавание речи)</h2>
+      <div class="provider-grid" id="earsGrid">
+        <p class="muted">Загрузка источников слуха…</p>
+      </div>
+      <div class="card config-card" id="earsConfigCard" hidden>
+        <h3 class="card-title" id="earsConfigTitle">Модель Vosk</h3>
+        <form id="earsConfigForm">
+          <div class="field">
+            <label for="cfgVoskDir">Папка с моделью Vosk</label>
+            <input id="cfgVoskDir" type="text" placeholder="C:\\models\\vosk-model-small-ru-0.22">
+            <p class="muted">Официальная модель (напр. vosk-model-small-ru). Пакет устанавливают для серверного Python 3.11/3.12 — на 3.14 колесо может отсутствовать, и статус честно это скажет.</p>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Сохранить путь</button>
+          </div>
+        </form>
+      </div>
+
+      <h2 class="subhead">Голос (синтез речи)</h2>
+      <div class="provider-grid" id="voiceGrid">
+        <p class="muted">Загрузка голосов…</p>
+      </div>
+      <div class="card config-card" id="voiceConfigCard" hidden>
+        <h3 class="card-title" id="voiceConfigTitle">Голос Piper</h3>
+        <form id="voiceConfigForm">
+          <div class="field">
+            <label for="cfgPiperDir">Папка с голосами Piper</label>
+            <input id="cfgPiperDir" type="text" placeholder="C:\\models\\piper">
+            <p class="muted">Файлы вида &lt;имя&gt;.onnx + &lt;имя&gt;.onnx.json (свои или открытые голоса, лицензия чистая).</p>
+            <label for="cfgPiperVoice">Голос по умолчанию</label>
+            <input id="cfgPiperVoice" type="text" placeholder="имя файла без расширения (пусто — первый найденный)">
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Сохранить путь</button>
+            <button type="button" class="btn btn-ghost" id="probeVoiceBtn">Проверить ещё раз</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card voice-test-card">
+        <h3 class="card-title">Проверка голосового контура</h3>
+        <p class="muted">Микрофон пробуется в браузере: нажмите, разрешите доступ и скажите фразу — распознанный текст уйдёт помощнику (перебивание ответа работает: во время озвучки можно снова нажать микрофон).</p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="voiceTestMicBtn">🎙 Диктовать</button>
+          <button type="button" class="btn btn-ghost" id="voiceTestSpeakBtn">🔊 Прочитать тест</button>
+        </div>
+        <p class="mic-status muted" id="voiceTestStatus" role="status"></p>
       </div>
     </section>
 

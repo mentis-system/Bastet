@@ -24,6 +24,7 @@ from websockets.datastructures import Headers  # noqa: F401  (re-exported for te
 
 from core.brains import ByokBrain, EchoBrain, LocalBrain, SubscriptionBrain
 from core.state import State
+from core.voice import build_voice_providers
 
 APP_DIR = Path(__file__).resolve().parent.parent
 UI_DIR = APP_DIR / "ui"
@@ -38,6 +39,14 @@ class Core:
         self.clients: set = set()
         self.brains = self._build_brains()
         self.active_id = self.state.get_setting("active_brain", "echo") or "echo"
+        self._build_voice()
+
+    def _build_voice(self) -> None:
+        cfg = self.state.get_json_setting("voice_config", {})
+        cfg["_active_ears"] = self.state.get_setting("active_ears", "browser") or "browser"
+        cfg["_active_voice"] = self.state.get_setting("active_voice", "browser") or "browser"
+        (self.ears, self.voices,
+         self.active_ears_id, self.active_voice_id) = build_voice_providers(cfg)
 
     def _build_brains(self) -> dict:
         cfg = self.state.get_json_setting("brain_config", {})
@@ -64,6 +73,39 @@ class Core:
             })
         return out
 
+    def voice_statuses(self) -> dict:
+        def pack(providers: dict, active_id: str) -> list[dict]:
+            out = []
+            for pid, prov in providers.items():
+                st = prov.status()
+                out.append({
+                    "id": st.id, "kind": st.kind, "state": st.state,
+                    "detail": st.detail, "models": st.models,
+                    "active": pid == active_id,
+                })
+            return out
+
+        return {
+            "ears": pack(self.ears, self.active_ears_id),
+            "voices": pack(self.voices, self.active_voice_id),
+            "active_ears": self.active_ears_id,
+            "active_voice": self.active_voice_id,
+        }
+
+    def select_voice(self, kind: str, provider_id: str, config: dict) -> dict:
+        """kind: 'ears' | 'voice'. Returns {'ok': bool, ...}."""
+        pool = self.ears if kind == "ears" else self.voices
+        if kind not in ("ears", "voice") or provider_id not in pool:
+            return {"ok": False, "error": f"Неизвестный голосовой источник: {kind}/{provider_id}"}
+        cfg = self.state.get_json_setting("voice_config", {})
+        for k, v in (config or {}).items():
+            if v:
+                cfg[k] = v
+        self.state.set_json_setting("voice_config", cfg)
+        self.state.set_setting("active_" + ("ears" if kind == "ears" else "voice"), provider_id)
+        self._build_voice()
+        return {"ok": True, "voice": self.voice_statuses()}
+
     def select_brain(self, provider_id: str, config: dict) -> dict:
         if provider_id not in self.brains:
             return {"ok": False, "error": f"Неизвестный источник мозга: {provider_id}"}
@@ -89,10 +131,10 @@ class Core:
                 dead.add(ws)
         self.clients -= dead
 
-    async def handle_user_text(self, text: str) -> None:
+    async def handle_user_text(self, text: str, source: str = "text") -> None:
         text = (text or "").strip()
         msg = self.state.add_message("user", text, None)
-        await self.broadcast({"type": "user", "message": msg})
+        await self.broadcast({"type": "user", "message": msg, "source": source})
         await self.broadcast({"type": "state", "state": "thinking"})
         brain = self.brains.get(self.active_id, self.brains["echo"])
         history = [{"role": m["role"], "content": m["text"]}
@@ -106,7 +148,9 @@ class Core:
         saved = self.state.add_message("assistant", reply.text, reply.provider)
         await self.broadcast({"type": "state", "state": "speaking"})
         await self.broadcast({"type": "reply", "message": saved,
-                              "model": reply.model, "provider": reply.provider})
+                              "model": reply.model, "provider": reply.provider,
+                              "voice": self.active_voice_id,
+                              "speak": self.active_voice_id != "none"})
         await self.broadcast({"type": "state", "state": "idle"})
 
     async def handle_ws(self, ws) -> None:
@@ -116,6 +160,7 @@ class Core:
                 "type": "hello",
                 "history": self.state.history(50),
                 "providers": self.provider_statuses(),
+                "voice": self.voice_statuses(),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -125,8 +170,23 @@ class Core:
                 except ValueError:
                     continue
                 kind = data.get("type")
-                if kind == "say":
+                if kind == "heard":
+                    asyncio.create_task(self.handle_user_text(
+                        data.get("text", ""), source="voice"))
+                elif kind == "say":
                     asyncio.create_task(self.handle_user_text(data.get("text", "")))
+                elif kind == "interrupted":
+                    await self.broadcast({"type": "interrupted"})
+                elif kind == "voice-select":
+                    res = self.select_voice(data.get("kind", "voice"),
+                                            data.get("provider", ""),
+                                            data.get("config") or {})
+                    await ws.send(json.dumps({"type": "voice",
+                                               "voice": res.get("voice", self.voice_statuses()),
+                                               "error": res.get("error")}, ensure_ascii=False))
+                elif kind == "probe-voice":
+                    await ws.send(json.dumps({"type": "voice",
+                                               "voice": self.voice_statuses()}, ensure_ascii=False))
                 elif kind == "probe":
                     await ws.send(json.dumps({"type": "providers",
                                                "providers": self.provider_statuses()},

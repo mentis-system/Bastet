@@ -1,8 +1,9 @@
-"""Smoke test for the F01+F02 vertical slice.
+"""Smoke test for the F01+F02 vertical slice + voice loop wiring.
 
 Starts the core server on a test port, connects a WS client, sends a
 message, asserts the full state sequence arrives (user -> thinking ->
-speaking -> reply -> idle), then fetches the UI over HTTP.
+speaking -> reply -> idle), then checks the voice providers/statuses,
+voice-select + heard round-trips, and fetches the UI over HTTP.
 Exit code 0 = PASS.
 """
 
@@ -54,6 +55,18 @@ async def main() -> int:
             assert {"echo", "subscription", "byok", "local"} <= ids, ids
             print("providers:", sorted(ids), flush=True)
 
+            # voice providers present in hello
+            vs = hello.get("voice") or {}
+            ears_ids = {p["id"] for p in vs.get("ears", [])}
+            voice_ids = {p["id"] for p in vs.get("voices", [])}
+            assert {"browser", "vosk"} <= ears_ids, ears_ids
+            assert {"browser", "piper", "none"} <= voice_ids, voice_ids
+            assert vs.get("active_ears") == "browser", vs
+            assert vs.get("active_voice") == "browser", vs
+            print("voice ears:", sorted(ears_ids), "voices:", sorted(voice_ids), flush=True)
+            for p in vs.get("ears", []) + vs.get("voices", []):
+                print("  voice-status", p["id"], p["state"], "-", (p["detail"] or "")[:70], flush=True)
+
             await ws.send(json.dumps({"type": "say", "text": "Привет, срез!"}))
             seen_types, reply_text = [], ""
             for _ in range(10):
@@ -73,6 +86,34 @@ async def main() -> int:
             msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
             assert msg["type"] == "providers" and msg["active_brain"] == "echo", msg
             print("brain select: OK", flush=True)
+
+            # voice select round-trip: none (no speech) then back to browser
+            await ws.send(json.dumps({"type": "voice-select", "kind": "voice", "provider": "none"}))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            assert msg["type"] == "voice" and msg["voice"]["active_voice"] == "none", msg
+            print("voice select none: OK", flush=True)
+
+            # heard (voice) turn: reply must carry speak=False with voice=none
+            await ws.send(json.dumps({"type": "heard", "text": "Голосовой тест"}))
+            seen, reply_text, speak_flag = [], "", None
+            for _ in range(10):
+                m2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                seen.append(m2.get("type"))
+                if m2.get("type") == "reply":
+                    reply_text = m2["message"]["text"]
+                    speak_flag = m2.get("speak")
+                    assert m2.get("voice") == "none", m2
+                if m2.get("type") == "state" and m2.get("state") == "idle" and reply_text:
+                    break
+            assert "Голосовой тест" in reply_text, reply_text
+            assert speak_flag is False, seen
+            print("heard turn:", seen, "speak=False OK", flush=True)
+
+            # restore browser voice
+            await ws.send(json.dumps({"type": "voice-select", "kind": "voice", "provider": "browser"}))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            assert msg["type"] == "voice" and msg["voice"]["active_voice"] == "browser", msg
+            print("voice select browser: OK", flush=True)
 
     print("SMOKE PASS", flush=True)
     return 0

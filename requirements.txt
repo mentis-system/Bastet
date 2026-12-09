@@ -1,4 +1,9 @@
 # Bastet core dependencies (Python 3.14, venv in .venv/)
-# pywebview desktop shell + Vosk/Piper voice loop arrive with the next
-# build steps; the slice runs on websockets only.
+# Slice + voice loop wiring run on websockets only. Vosk/Piper/pywebview
+# are optional providers (see core/voice.py); on Python 3.14 official
+# wheels may be missing - the honest status says so instead of faking.
 websockets>=15
+# Optional voice/desktop providers (uncomment after verifying wheels):
+# vosk        # offline STT, needs model files; server path is Python 3.11/3.12
+# piper-tts   # offline TTS, needs .onnx voices
+# pywebview   # desktop shell wrapping core+UI
