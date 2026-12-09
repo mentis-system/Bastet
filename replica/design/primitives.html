@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bastet — design primitives (demo)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  body { margin:0; background:var(--color-bg); color:var(--color-text); font-family:var(--font-sans); }
+  main { max-width:var(--layout-content-max); margin:0 auto; padding:var(--space-8) var(--space-6); }
+  h1 { font:var(--text-xl); } h2 { font:var(--text-lg); margin-top:var(--space-12); }
+  .row { display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:center; margin:var(--space-3) 0; }
+  .btn { min-height:44px; padding:0 var(--space-6); border-radius:var(--radius-md); border:1px solid transparent; font:600 14px/20px var(--font-sans); cursor:pointer; }
+  .btn-primary { background:var(--color-accent); color:var(--color-on-accent); }
+  .btn-secondary { background:var(--color-surface-2); color:var(--color-text); border-color:var(--color-border); }
+  .btn-ghost { background:transparent; color:var(--color-accent-strong); }
+  .btn-danger { background:var(--color-danger); color:var(--color-bg); }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); box-shadow:var(--shadow-card); padding:var(--space-6); max-width:340px; }
+  .chip { display:inline-flex; align-items:center; gap:var(--space-2); font:var(--text-xs); padding:var(--space-1) var(--space-3); border-radius:var(--radius-pill); background:var(--color-surface-2); }
+  .dot { width:10px; height:10px; border-radius:50%; }
+  .input { background:var(--color-surface); color:var(--color-text); border:1px solid var(--color-border-input); border-radius:var(--radius-md); padding:var(--space-2) var(--space-3); font:var(--text-sm); min-height:40px; }
+  .toggle { width:52px; height:28px; border-radius:var(--radius-pill); background:var(--color-surface-2); border:1px solid var(--color-border-input); position:relative; cursor:pointer; }
+  .toggle[aria-checked="true"] { background:var(--color-accent); }
+  .toggle::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:var(--color-text); transition:left var(--motion-fast) var(--motion-ease); }
+  .toggle[aria-checked="true"]::after { left:27px; }
+  .orb { width:112px; height:112px; border-radius:50%; background:radial-gradient(circle at 35% 35%, var(--color-accent-strong), var(--color-accent)); display:flex; align-items:center; justify-content:center; color:var(--color-on-accent); font:700 14px var(--font-sans); }
+  .orb.listening { outline:3px solid var(--color-accent-strong); outline-offset:6px; }
+  .orb.waiting { outline:3px solid var(--color-warning); outline-offset:6px; }
+  .msg-user { background:var(--color-accent); color:var(--color-on-accent); border-radius:var(--radius-lg); padding:var(--space-3) var(--space-4); max-width:70%; }
+  .msg-bot { background:var(--color-surface-2); color:var(--color-text); border-radius:var(--radius-lg); padding:var(--space-3) var(--space-4); max-width:70%; }
+  .muted { color:var(--color-text-muted); font:var(--text-sm); }
+  .mono { font-family:var(--font-mono); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bastet — примитивы дизайн-системы</h1>
+  <p class="muted">Демо на токенах из <span class="mono">tokens.css</span>. Тексты — заглушки своими словами, не из оригинала.</p>
+
+  <h2>Кнопки</h2>
+  <div class="row">
+    <button class="btn btn-primary">Основная</button>
+    <button class="btn btn-secondary">Вторая</button>
+    <button class="btn btn-ghost">Прозрачная</button>
+    <button class="btn btn-danger">Удалить</button>
+    <button class="btn btn-primary" disabled>Недоступна</button>
+  </div>
+
+  <h2>Подтверждение (ConfirmYesNo)</h2>
+  <div class="card">
+    <p>Записать расход «кофе — 350 ₽» в деньги?</p>
+    <div class="row">
+      <button class="btn btn-primary">Да, записать</button>
+      <button class="btn btn-secondary">Нет</button>
+    </div>
+  </div>
+
+  <h2>Виджет (WidgetOrb + MicButton)</h2>
+  <div class="row">
+    <div class="orb" role="img" aria-label="Помощник: готов">Бастет</div>
+    <div class="orb listening" role="img" aria-label="Слушаю">Слушаю</div>
+    <div class="orb waiting" role="img" aria-label="Жду ответа да или нет">Жду</div>
+  </div>
+
+  <h2>Чат</h2>
+  <div class="row"><div class="msg-user">Запиши встречу завтра в 10:00</div></div>
+  <div class="row"><div class="msg-bot">Записала: «Встреча» — завтра в 10:00. Подтвердить?</div></div>
+  <div class="row">
+    <input class="input" type="text" placeholder="Напишите или позовите по имени…" aria-label="Сообщение помощнику">
+    <button class="btn btn-primary">Отправить</button>
+  </div>
+
+  <h2>Карточка провайдера мозга (S03)</h2>
+  <div class="row">
+    <div class="card">
+      <p><strong>Наша подписка</strong></p>
+      <p class="muted">Облачный мозг «из коробки»: вход по почте, ключи уже настроены.</p>
+      <span class="chip"><span class="dot" style="background:var(--color-success)"></span>доступна</span>
+      <div class="row"><button class="btn btn-primary">Выбрать</button></div>
+    </div>
+    <div class="card">
+      <p><strong>Свой локальный ИИ</strong></p>
+      <p class="muted">Ollama / llama.cpp / LM Studio / vLLM, установленный на этом ПК.</p>
+      <span class="chip"><span class="dot" style="background:var(--color-warning)"></span>не найден — поставьте рантайм сами</span>
+      <div class="row"><button class="btn btn-secondary">Проверить ещё раз</button></div>
+    </div>
+  </div>
+
+  <h2>Тумблер и поле поиска</h2>
+  <div class="row">
+    <button class="toggle" role="switch" aria-checked="true" aria-label="Голосовые напоминания" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')!=='true')"></button>
+    <span>Голосовые напоминания</span>
+    <input class="input" type="search" placeholder="Поиск по настройкам…" aria-label="Поиск по настройкам">
+  </div>
+
+  <h2>Деньги (S05)</h2>
+  <div class="row">
+    <span class="chip">Доход <span class="mono" style="color:var(--color-success)">+50 000 ₽</span></span>
+    <span class="chip">Расход <span class="mono" style="color:var(--color-danger)">−3 450 ₽</span></span>
+    <span class="chip">Остаток <span class="mono">46 550 ₽</span></span>
+  </div>
+
+  <h2>Тосты</h2>
+  <div class="row"><span class="chip" role="status" style="border-left:4px solid var(--color-success)">Сохранено</span></div>
+  <div class="row"><span class="chip" role="alert" style="border-left:4px solid var(--color-danger)">Мозг недоступен. Проверьте сеть или выберите другой источник.</span></div>
+
+  <p class="muted" style="margin-top:var(--space-12)">Переключите тему: <button class="btn btn-secondary" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme==='dark'?'light':'dark'">Тёмная / светлая</button></p>
+</main>
+</body>
+</html>
