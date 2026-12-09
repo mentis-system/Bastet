@@ -57,16 +57,33 @@ const els = {
   eventStatus: $("#eventStatus"),
   pendingBox: $("#pendingBox"),
   moneyPeriodLabel: $("#moneyPeriodLabel"),
+  moneyCurrencyFilter: $("#moneyCurrencyFilter"),
+  moneyCurrencyNote: $("#moneyCurrencyNote"),
   moneyTotals: $("#moneyTotals"),
   moneyBars: $("#moneyBars"),
   moneyList: $("#moneyList"),
   moneyForm: $("#moneyForm"),
   moneyKind: $("#moneyKind"),
+  moneyCurrency: $("#moneyCurrency"),
   moneyAmount: $("#moneyAmount"),
   moneyCategory: $("#moneyCategory"),
   moneyNote: $("#moneyNote"),
   moneyError: $("#moneyError"),
   moneyStatus: $("#moneyStatus"),
+  bvForm: $("#browserVoiceForm"),
+  bvLang: $("#bvLang"),
+  bvVoice: $("#bvVoice"),
+  bvRate: $("#bvRate"),
+  bvPitch: $("#bvPitch"),
+  bvVolume: $("#bvVolume"),
+  bvRateVal: $("#bvRateVal"),
+  bvPitchVal: $("#bvPitchVal"),
+  bvVolumeVal: $("#bvVolumeVal"),
+  bvPhrase: $("#bvPhrase"),
+  bvInterim: $("#bvInterim"),
+  bvAutoSend: $("#bvAutoSend"),
+  bvTestBtn: $("#bvTestBtn"),
+  bvStatus: $("#bvStatus"),
 };
 
 const PROVIDER_META = {
@@ -122,6 +139,8 @@ let calYear = null;
 let calMonth = null;
 let selectedDay = null; // 'YYYY-MM-DD'
 let moneyPeriod = "month";
+let moneyCurrencyFilter = "ALL";
+let moneyDefaultCurrency = "USD";
 let lastAddedEventId = null;
 let lastAddedMoneyId = null;
 
@@ -159,6 +178,62 @@ function updateSpeakUI() {
   els.stopSpeakBtn.hidden = !speakingNow;
 }
 
+// --- browser voice settings (S05 voice & hearing screen) -------------------
+const BASTET_VOICE_KEY = "bastet-voice-settings";
+const DEFAULT_BV = { lang: "ru-RU", voiceName: "", rate: 1, pitch: 1,
+                     volume: 1, interim: false, autoSend: true };
+
+function loadBrowserVoiceSettings() {
+  try {
+    const raw = localStorage.getItem(BASTET_VOICE_KEY);
+    if (raw) return Object.assign({}, DEFAULT_BV, JSON.parse(raw) || {});
+  } catch (_) {}
+  return Object.assign({}, DEFAULT_BV);
+}
+
+let browserVoiceSettings = loadBrowserVoiceSettings();
+let browserVoices = [];
+
+function saveBrowserVoiceSettings() {
+  try { localStorage.setItem(BASTET_VOICE_KEY, JSON.stringify(browserVoiceSettings)); } catch (_) {}
+}
+
+function fillBrowserVoices() {
+  if (!("speechSynthesis" in window)) return;
+  const list = window.speechSynthesis.getVoices() || [];
+  if (list.length) browserVoices = list;
+  const sel = els.bvVoice;
+  if (!sel) return;
+  const keep = browserVoiceSettings.voiceName;
+  sel.innerHTML = "";
+  const def = document.createElement("option");
+  def.value = "";
+  def.textContent = "Системный по умолчанию";
+  sel.appendChild(def);
+  browserVoices.forEach((v, i) => {
+    const o = document.createElement("option");
+    o.value = v.name;
+    o.textContent = (v.name || ("voice-" + i)) + " [" + (v.lang || "?") + "]";
+    sel.appendChild(o);
+  });
+  sel.value = keep && browserVoices.some((v) => v.name === keep) ? keep : "";
+}
+
+function applyBrowserVoiceFormValues() {
+  const s = browserVoiceSettings;
+  if (!els.bvForm) return;
+  els.bvLang.value = s.lang || "ru-RU";
+  els.bvRate.value = String(s.rate);
+  els.bvPitch.value = String(s.pitch);
+  els.bvVolume.value = String(s.volume);
+  els.bvRateVal.textContent = Number(s.rate).toFixed(1);
+  els.bvPitchVal.textContent = Number(s.pitch).toFixed(1);
+  els.bvVolumeVal.textContent = Number(s.volume).toFixed(1);
+  els.bvInterim.checked = !!s.interim;
+  els.bvAutoSend.checked = !!s.autoSend;
+  fillBrowserVoices();
+}
+
 function speak(text) {
   if (!speakEnabled || !text) return;
   if (!("speechSynthesis" in window)) return;
@@ -169,8 +244,15 @@ function speak(text) {
   window.speechSynthesis.cancel();
   const clean = String(text).replace(/[#*_`>]/g, "").slice(0, 600);
   const utter = new SpeechSynthesisUtterance(clean);
-  utter.lang = "ru-RU";
-  utter.rate = 1.0;
+  const s = browserVoiceSettings;
+  utter.lang = s.lang || "ru-RU";
+  utter.rate = Number.isFinite(Number(s.rate)) ? Number(s.rate) : 1;
+  utter.pitch = Number.isFinite(Number(s.pitch)) ? Number(s.pitch) : 1;
+  utter.volume = Number.isFinite(Number(s.volume)) ? Number(s.volume) : 1;
+  if (s.voiceName) {
+    const v = (browserVoices || []).find((x) => x.name === s.voiceName);
+    if (v) utter.voice = v;
+  }
   utter.onstart = () => { speakingNow = true; updateSpeakUI(); };
   utter.onend = utter.onerror = () => { speakingNow = false; updateSpeakUI(); };
   window.speechSynthesis.speak(utter);
@@ -255,13 +337,15 @@ function fmtDayRu(dayStr) {
   if (isNaN(d)) return dayStr;
   return d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
 }
-function fmtMoney(minor) {
+function fmtMoney(minor, currency) {
+  const cur = (currency || moneyDefaultCurrency || "USD").toUpperCase();
   const neg = minor < 0;
   const abs = Math.abs(minor);
-  const rub = Math.floor(abs / 100);
-  const kop = abs % 100;
-  const rubStr = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  return (neg ? "−" : "") + rubStr + (kop ? "," + pad2(kop) : "") + " ₽";
+  const whole = Math.floor(abs / 100);
+  const frac = abs % 100;
+  const wholeStr = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  const num = wholeStr + (frac ? "," + pad2(frac) : "");
+  return (neg ? "−" : "") + num + " " + cur;
 }
 function eventDayKey(ev) {
   if (ev.date_only) return ev.date_only;
@@ -274,7 +358,8 @@ function shiftMonth(y, m, delta) {
 }
 function requestPlanner() {
   if (!wsOpen()) return;
-  ws.send(JSON.stringify({ type: "planner", year: calYear, month: calMonth, period: moneyPeriod }));
+  ws.send(JSON.stringify({ type: "planner", year: calYear, month: calMonth,
+                           period: moneyPeriod, currency: moneyCurrencyFilter }));
 }
 
 function renderCalendar() {
@@ -367,6 +452,36 @@ function renderDayList() {
 }
 
 const KIND_LABELS = { income: "Доход", expense: "Расход", plan: "План" };
+  const activeCurrency = plannerData.currency || moneyCurrencyFilter || "ALL";
+  const currencies = plannerData.currencies || totals.currencies || [];
+  if (els.moneyCurrencyFilter) {
+    els.moneyCurrencyFilter.innerHTML = "";
+    ["ALL"].concat(currencies).forEach((cur) => {
+      const on = cur === activeCurrency;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn btn-sm " + (on ? "btn-primary" : "btn-ghost");
+      b.textContent = cur === "ALL" ? "Все валюты" : cur;
+      b.dataset.currency = cur;
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.addEventListener("click", () => {
+        moneyCurrencyFilter = cur;
+        if (cur !== "ALL") {
+          moneyDefaultCurrency = cur;
+          if (els.moneyCurrency) els.moneyCurrency.value = cur;
+        }
+        requestPlanner();
+      });
+      els.moneyCurrencyFilter.appendChild(b);
+    });
+  }
+  if (els.moneyCurrencyNote) {
+    els.moneyCurrencyNote.textContent = activeCurrency === "ALL" && currencies.length > 1
+      ? "Суммы разных валют не складываются: счётчики сверху — каждая валюта отдельно. Выберите одну валюту, чтобы увидеть общий остаток по ней."
+      : "";
+  }
+
 
 function renderMoney() {
   if (!plannerData || !plannerData.money) return;
@@ -376,19 +491,33 @@ function renderMoney() {
     ? "Период: " + fmtDay(range.from) + " — " + fmtDay(range.to || range.from)
     : "";
   els.moneyTotals.innerHTML = "";
-  [
-    ["Доход", totals.income || 0],
-    ["Расход", totals.expense || 0],
-    ["Остаток", totals.balance_minor || 0],
-    ["План", totals.plan || 0],
-  ].forEach(([label, value]) => {
-    const s = document.createElement("span");
-    s.className = "stat";
-    s.textContent = label + ": " + fmtMoney(value);
-    els.moneyTotals.appendChild(s);
+  const byCurrency = totals.by_currency || {};
+  const groups = activeCurrency === "ALL"
+    ? Object.keys(byCurrency).sort().map((cur) => [cur, byCurrency[cur]])
+    : [[activeCurrency, byCurrency[activeCurrency] ||
+        { income: totals.income || 0, expense: totals.expense || 0,
+          plan: totals.plan || 0, balance_minor: totals.balance_minor || 0 }]];
+  if (!groups.length) {
+    groups.push(["USD", { income: 0, expense: 0, plan: 0, balance_minor: 0 }]);
+  }
+  groups.forEach(([cur, g]) => {
+    [
+      ["Доход", g.income || 0],
+      ["Расход", g.expense || 0],
+      ["Остаток", g.balance_minor || 0],
+      ["План", g.plan || 0],
+    ].forEach(([label, value]) => {
+      const s = document.createElement("span");
+      s.className = "stat";
+      s.textContent = label + " (" + cur + "): " + fmtMoney(value, cur);
+      els.moneyTotals.appendChild(s);
+    });
   });
   // category bars (largest first, relative width)
-  const byCat = (totals.by_category || {}).expense || {};
+  const activeGroup = activeCurrency === "ALL" ? null : (byCurrency[activeCurrency] || totals);
+  const byCat = activeGroup && activeGroup.by_category
+    ? (activeGroup.by_category.expense || {})
+    : (totals.by_category || {}).expense || {};
   const entries = Object.entries(byCat).sort((a, b) => b[1].total_minor - a[1].total_minor);
   const max = entries.length ? entries[0][1].total_minor : 0;
   els.moneyBars.innerHTML = "";
@@ -405,8 +534,9 @@ function renderMoney() {
     fill.style.width = (max ? Math.max(4, Math.round(info.total_minor / max * 100)) : 0) + "%";
     track.appendChild(fill);
     const val = document.createElement("span");
-    val.textContent = fmtMoney(info.total_minor);
+    val.textContent = fmtMoney(info.total_minor, activeCurrency === "ALL" ? moneyDefaultCurrency : activeCurrency);
     row.append(name, track, val);
+    els.moneyBars.appendChild(row);
     els.moneyBars.appendChild(row);
   });
   // records list
@@ -426,7 +556,7 @@ function renderMoney() {
     const sign = rec.kind === "income" ? "+" : (rec.kind === "expense" ? "−" : "");
     left.textContent = fmtDay(rec.occurred_on) + " · " + (KIND_LABELS[rec.kind] || rec.kind) +
       " · " + (CATEGORY_LABELS[rec.category] || rec.category) +
-      (rec.note ? " · " + rec.note : "") + " · " + sign + fmtMoney(rec.amount_minor);
+      (rec.note ? " · " + rec.note : "") + " · " + sign + fmtMoney(rec.amount_minor, rec.currency);
     const del = document.createElement("button");
     del.type = "button";
     del.className = "btn btn-ghost btn-sm";
@@ -705,8 +835,8 @@ function startListening() {
     return;
   }
   recognition = new SR();
-  recognition.lang = "ru-RU";
-  recognition.interimResults = false;
+  recognition.lang = browserVoiceSettings.lang || "ru-RU";
+  recognition.interimResults = !!browserVoiceSettings.interim;
   recognition.maxAlternatives = 1;
   recognition.onstart = () => {
     listening = true;
@@ -716,11 +846,33 @@ function startListening() {
     setMicStatus("Слушаю… скажите фразу.");
   };
   recognition.onresult = (ev) => {
-    const text = ev.results[0][0].transcript.trim();
+    let finalText = "";
+    let interimText = "";
+    const showInterim = !!browserVoiceSettings.interim;
+    for (let i = 0; i < ev.results.length; i++) {
+      const r = ev.results[i];
+      const t = (r && r[0] && r[0].transcript || "").trim();
+      if (!t) continue;
+      if (r.isFinal) finalText = (finalText ? finalText + " " : "") + t;
+      else interimText = (interimText ? interimText + " " : "") + t;
+    }
+    if (!finalText && interimText) {
+      if (showInterim) {
+        setMicStatus("Слышу промежуточно: «" + interimText + "»…");
+        els.composerInput.value = interimText;
+      } else {
+        setMicStatus("Слышу: «" + interimText + "»…");
+      }
+      return; // wait for a final result (or onend)
+    }
     stopListening();
-    if (text && wsOpen()) {
-      ws.send(JSON.stringify({ type: "heard", text }));
-      setMicStatus("Услышал: «" + text + "»");
+    if (finalText) {
+      els.composerInput.value = finalText.split(" ").slice(0, 60).join(" ");
+      setMicStatus("Услышал: «" + finalText + "»");
+      if (browserVoiceSettings.autoSend && wsOpen()) {
+        ws.send(JSON.stringify({ type: "heard", text: finalText }));
+        els.composerInput.value = "";
+      }
     }
   };
   recognition.onerror = (ev) => {
@@ -789,6 +941,41 @@ els.voiceConfigForm.addEventListener("submit", (e) => {
 els.probeVoiceBtn.addEventListener("click", () => {
   if (wsOpen()) ws.send(JSON.stringify({ type: "probe-voice" }));
 });
+
+if (els.bvForm) {
+  ["bvRate", "bvPitch", "bvVolume"].forEach((id) => {
+    els[id].addEventListener("input", () => {
+      els.bvRateVal.textContent = Number(els.bvRate.value).toFixed(1);
+      els.bvPitchVal.textContent = Number(els.bvPitch.value).toFixed(1);
+      els.bvVolumeVal.textContent = Number(els.bvVolume.value).toFixed(1);
+    });
+  });
+  els.bvForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    browserVoiceSettings = {
+      lang: els.bvLang.value || "ru-RU",
+      voiceName: els.bvVoice.value || "",
+      rate: Number(els.bvRate.value) || 1,
+      pitch: Number(els.bvPitch.value),
+      volume: Number(els.bvVolume.value),
+      interim: !!els.bvInterim.checked,
+      autoSend: !!els.bvAutoSend.checked,
+    };
+    if (!Number.isFinite(browserVoiceSettings.pitch)) browserVoiceSettings.pitch = 1;
+    if (!Number.isFinite(browserVoiceSettings.volume)) browserVoiceSettings.volume = 1;
+    saveBrowserVoiceSettings();
+    els.bvStatus.textContent = "Сохранено на этом устройстве. Применится к диалогу и тесту ниже.";
+  });
+  els.bvTestBtn.addEventListener("click", () => {
+    const phrase = (els.bvPhrase.value || "").trim() || "Bastet на связи. Проверка голоса.";
+    speak(phrase);
+    els.bvStatus.textContent = "Прочитал: «" + phrase + "»";
+  });
+  applyBrowserVoiceFormValues();
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.onvoiceschanged = fillBrowserVoices;
+  }
+}
 
 els.probeBtn.addEventListener("click", () => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "probe" }));
@@ -862,6 +1049,7 @@ els.moneyForm.addEventListener("submit", (e) => {
   if (!amount) { els.moneyError.textContent = "Укажите сумму."; els.moneyError.hidden = false; return; }
   const rec = {
     kind: els.moneyKind.value,
+    currency: (els.moneyCurrency && els.moneyCurrency.value) || "USD",
     amount,
     category: els.moneyCategory.value,
     note: els.moneyNote.value.trim(),

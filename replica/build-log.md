@@ -52,4 +52,20 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   totals/balance, undo, bad-amount error. Screenshot shot-planner.png:
   Dec 2026 grid, 2 events on the 10th, income 1 000 ₽ over the month.
   Missing: voice add by phrase (needs brain parsing, stage backend),
+- VOICE settings + MONEY multi-currency (F04/F01) · 2026-12-09 · partial ·
+  Browser voice settings card on the S05 voice screen: language (ru/en/de/es/fr/pl/uk/kk),
+  system voice picker (speechSynthesis.getVoices), rate/pitch/volume sliders, test phrase,
+  interim + auto-send toggles; persisted in localStorage (bastet-voice-settings), applied
+  to speak() and startListening(). Money is multi-currency now: currency select
+  (USD/EUR default-first + GBP/CHF/PLN/CZK/HUF/SEK/NOK/DKK/AED/TRY/UAH/KZT/RUB),
+  per-record currency stored in minor units, totals grouped by_currency (never
+  cross-summed), currency filter tabs (ALL + present currencies), European amount
+  format 1.234,56 parsed. WS probe of the live server: hello.planner.currency=ALL,
+  RUB legacy rows kept, EUR add/delete round-trip OK. Quick state/server checks PASS;
+  full smoke_test.py got slow on this machine (network probes) - multi-currency
+  assertions added to smoke for a full run later. Parser bug fixed en route: comma
+  was replaced before the European-format branch, so 1.234,56 was rejected.
+  Missing: their exact per-tab layout (clean-room: only our recon description is
+  available; owner's text walkthrough of each tab would help), offline Vosk/Piper
+  settings beyond paths (same wheels gap), iOS shell.
   recurrence, budgets as plans beyond 'plan' kind.

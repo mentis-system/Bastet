@@ -35,6 +35,13 @@ STATE_DIR = APP_DIR / "state"
 DESIGN_DIR = APP_DIR.parent / "replica" / "design"
 HOST, PORT = "127.0.0.1", 8765
 
+# Multi-currency money (F04): amounts are stored per record in minor units
+# of their own currency; different currencies are never summed together.
+SUPPORTED_CURRENCIES = (
+    "USD", "EUR", "GBP", "CHF", "PLN", "CZK", "HUF", "SEK", "NOK", "DKK",
+    "AED", "TRY", "UAH", "KZT", "RUB",
+)
+
 
 class Core:
     def __init__(self) -> None:
@@ -169,7 +176,7 @@ class Core:
         return fallback
 
     def planner_snapshot(self, year: int | None = None, month: int | None = None,
-                         period: str = "month") -> dict:
+                         period: str = "month", currency: str | None = None) -> dict:
         today = date.today()
         year = year or today.year
         month = month or today.month
@@ -194,12 +201,19 @@ class Core:
         # month grid always shows the calendar month of the requested year/month
         m_start, m_end, _md0, _md1 = self._month_bounds(year, month)
         month_events = self.state.list_events(m_start.timestamp(), m_end.timestamp())
-        records = self.state.list_money(d0.isoformat(), d1.isoformat())
-        totals = self.state.money_totals(d0.isoformat(), d1.isoformat())
+        selected_currency = str(currency or "").strip().upper()
+        if selected_currency in ("", "ALL") or selected_currency not in SUPPORTED_CURRENCIES:
+            selected_currency = None
+        records = self.state.list_money(d0.isoformat(), d1.isoformat(),
+                                        currency=selected_currency)
+        totals = self.state.money_totals(d0.isoformat(), d1.isoformat(),
+                                         currency=selected_currency)
         return {
             "month": {"year": year, "month": month, "events": month_events},
             "period": period,
             "period_range": {"from": d0.isoformat(), "to": d1.isoformat()},
+            "currency": selected_currency or "ALL",
+            "currencies": self.state.list_currencies(d0.isoformat(), d1.isoformat()),
             "events": events,
             "money": {"records": records, "totals": totals},
             "pending": list(self.pending_events.values()),
@@ -259,9 +273,16 @@ class Core:
 
     def add_money_request(self, data: dict) -> dict:
         kind = data.get("kind")
+
         if kind not in ("income", "expense", "plan"):
             return {"ok": False, "error": "Вид записи — доход, расход или план"}
-        text = str(data.get("amount", "")).replace("\u00a0", " ").replace(",", ".")
+        text = str(data.get("amount", "")).replace("\u00a0", " ").replace("\u202f", " ").strip()
+        text = text.replace(" ", "")
+        if "," in text and "." in text:
+            # European format: 1.234,56 (dot = thousands, comma = decimal)
+            text = text.replace(".", "").replace(",", ".")
+        elif "," in text:
+            text = text.replace(",", ".")
         m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*", text or "")
         if not m:
             raw_minor = data.get("amount_minor")
@@ -270,12 +291,16 @@ class Core:
             amount_minor = int(raw_minor)
         else:
             amount_minor = int(round(float(m.group(1)) * 100))
+
         if amount_minor <= 0:
             return {"ok": False, "error": "Сумма должна быть больше нуля"}
         category = str(data.get("category") or "other").strip().lower()
         if category not in self.MONEY_CATEGORIES:
             category = "other"
-        currency = str(data.get("currency") or "RUB").strip().upper()[:3] or "RUB"
+        currency = str(data.get("currency") or "USD").strip().upper()
+        if currency not in SUPPORTED_CURRENCIES:
+            return {"ok": False,
+                    "error": "Валюта — выберите доллар, евро или другую из списка"}
         occurred = self._parse_day(str(data.get("occurred_on") or ""), date.today())
         note = str(data.get("note") or "").strip() or None
         if note and len(note) > 200:
@@ -385,7 +410,8 @@ class Core:
                 elif kind == "planner":
                     snap = await asyncio.to_thread(
                         self.planner_snapshot,
-                        data.get("year"), data.get("month"), data.get("period", "month"))
+                        data.get("year"), data.get("month"),
+                        data.get("period", "month"), data.get("currency"))
                     await ws.send(json.dumps({"type": "planner", **snap},
                                              ensure_ascii=False))
                 elif kind == "event-add":

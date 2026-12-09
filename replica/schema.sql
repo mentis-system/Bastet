@@ -10,7 +10,7 @@ create table users (
   display_name text not null,
   lang text not null default 'ru',
   timezone text not null default 'Europe/Moscow',
-  currency text not null default 'RUB',
+  currency text not null default 'USD',
   master_secret_ref text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -83,7 +83,7 @@ create table money_records (
   user_id uuid not null references users(id) on delete cascade,
   kind text not null check (kind in ('income','expense','plan')),
   amount_minor bigint not null check (amount_minor >= 0),
-  currency text not null default 'RUB',
+  currency text not null default 'USD',
   category text not null default 'other',
   note text,
   occurred_on date not null default current_date,

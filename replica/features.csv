@@ -8,7 +8,7 @@ Paid specialist setup service (local AI/server),business,could,no,no,white-glove
 First-run wizard finds server/model,setup,must,yes,no,LAN discovery on own network
 Risky actions ask Yes before doing,safety,must,yes,no,
 Calendar month/list and voice add with confirmation,calendar,must,yes,partial,manual month grid + day list + add with overlap conflict warning and pending confirm card + undo; voice add by phrase pending brain parsing
-Money income/expense/balance/categories/graph by period,money,must,yes,partial,income/expense/plan records with amounts in kopecks, period tabs (day/week/month/year), balance, category totals and bars; budgets as plans = 'plan' kind
+Money income/expense/balance/categories/graph by period,money,must,yes,partial,"income/expense/plan records with amounts in minor units of their own currency (USD/EUR first + GBP/CHF/PLN/CZK/HUF/SEK/NOK/DKK/AED/TRY/UAH/KZT/RUB), period tabs (day/week/month/year), currency filter tabs, per-currency totals/balance (never cross-summed), category totals and bars, European amount format 1.234,56; budgets as plans = 'plan' kind"
 Memory notes with change history, memory,must,yes,no,"notes can be superseded; ask on contradiction"
 Reminders alarms timers clocks,reminders,must,yes,no,original adds screenshot; ours optional by profile
 Background big tasks with plan steps and journal,tasks,must,yes,no,step map N of M; waiting-confirm state

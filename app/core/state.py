@@ -59,7 +59,7 @@ class State:
                     id TEXT PRIMARY KEY,
                     kind TEXT NOT NULL CHECK (kind IN ('income','expense','plan')),
                     amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
-                    currency TEXT NOT NULL DEFAULT 'RUB',
+                    currency TEXT NOT NULL DEFAULT 'USD',
                     category TEXT NOT NULL DEFAULT 'other',
                     note TEXT,
                     occurred_on TEXT NOT NULL,
@@ -199,36 +199,83 @@ class State:
             )
         return rec
 
-    def list_money(self, start_on: str, end_on: str, limit: int = 200) -> list[dict]:
+    def list_money(self, start_on: str, end_on: str, limit: int = 200,
+                   currency: str | None = None) -> list[dict]:
+        clause = ""
+        params: list = [start_on, end_on]
+        if currency:
+            clause = " AND currency = ?"
+            params.append(str(currency).upper())
+        params.append(limit)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, kind, amount_minor, currency, category, note, occurred_on "
-                "FROM money_records WHERE occurred_on >= ? AND occurred_on <= ? "
+                "FROM money_records WHERE occurred_on >= ? AND occurred_on <= ?" + clause + " "
                 "ORDER BY occurred_on DESC, created_at DESC LIMIT ?",
-                (start_on, end_on, limit),
+                params,
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def list_currencies(self, start_on: str, end_on: str) -> list[str]:
+        """Distinct currencies present in a period (for filter tabs)."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT currency FROM money_records "
+                "WHERE occurred_on >= ? AND occurred_on <= ? ORDER BY currency ASC",
+                (start_on, end_on),
+            ).fetchall()
+        return [(r["currency"] or "USD") for r in rows]
 
     def delete_money(self, record_id: str) -> bool:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM money_records WHERE id = ?", (record_id,))
             return cur.rowcount > 0
 
-    def money_totals(self, start_on: str, end_on: str) -> dict:
-        """Per-kind sums + per-category sums over a period of days (inclusive)."""
+    def money_totals(self, start_on: str, end_on: str,
+                     currency: str | None = None) -> dict:
+        """Per-kind sums per category, grouped by currency.
+
+        Amounts in different currencies are NEVER summed together: the
+        legacy top-level fields hold the (single-currency) totals when a
+        currency filter is given, and by_currency always carries the
+        honest per-currency breakdown.
+        """
+        clause = ""
+        params: list = [start_on, end_on]
+        if currency:
+            clause = " AND currency = ?"
+            params.append(str(currency).upper())
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT kind, category, "
+                "SELECT kind, currency, category, "
                 "SUM(amount_minor) AS total, COUNT(*) AS n "
-                "FROM money_records WHERE occurred_on >= ? AND occurred_on <= ? "
-                "GROUP BY kind, category",
-                (start_on, end_on),
+                "FROM money_records WHERE occurred_on >= ? AND occurred_on <= ?" + clause + " "
+                "GROUP BY kind, currency, category",
+                params,
             ).fetchall()
         totals = {"income": 0, "expense": 0, "plan": 0,
-                  "by_category": {"income": {}, "expense": {}, "plan": {}}}
+                  "by_category": {"income": {}, "expense": {}, "plan": {}},
+                  "by_currency": {}}
         for r in rows:
-            totals[r["kind"]] += int(r["total"] or 0)
+            cur = r["currency"] or "USD"
+            amount = int(r["total"] or 0)
+            totals[r["kind"]] += amount
             totals["by_category"].setdefault(r["kind"], {})[r["category"]] = {
-                "total_minor": int(r["total"] or 0), "count": int(r["n"] or 0)}
+                "total_minor": totals["by_category"].get(r["kind"], {}).get(
+                    r["category"], {}).get("total_minor", 0) + amount,
+                "count": totals["by_category"].get(r["kind"], {}).get(
+                    r["category"], {}).get("count", 0) + int(r["n"] or 0)}
+            group = totals["by_currency"].setdefault(cur, {
+                "income": 0, "expense": 0, "plan": 0,
+                "by_category": {"income": {}, "expense": {}, "plan": {}}})
+            group[r["kind"]] += amount
+            group["by_category"].setdefault(r["kind"], {})[r["category"]] = {
+                "total_minor": group["by_category"].get(r["kind"], {}).get(
+                    r["category"], {}).get("total_minor", 0) + amount,
+                "count": group["by_category"].get(r["kind"], {}).get(
+                    r["category"], {}).get("count", 0) + int(r["n"] or 0)}
+        for group in totals["by_currency"].values():
+            group["balance_minor"] = group["income"] - group["expense"]
         totals["balance_minor"] = totals["income"] - totals["expense"]
+        totals["currencies"] = sorted(totals["by_currency"].keys())
         return totals

@@ -223,6 +223,52 @@ async def main() -> int:
             assert snap["money"]["totals"]["expense"] < 25050, snap["money"]["totals"]
             print("money undo: OK", flush=True)
 
+            # ---- multi-currency (F04): EUR expense + USD income stay separate ----
+            await ws.send(json.dumps({"type": "money-add", "record": {
+                "kind": "expense", "amount": "1.234,56", "currency": "EUR",
+                "category": "housing", "note": "smoke eur rent"}}))
+            snap = await _wait_planner(ws)
+            by_cur = snap["money"]["totals"].get("by_currency") or {}
+            assert by_cur.get("EUR", {}).get("expense") == 123456, by_cur
+            assert "RUB" not in by_cur or by_cur["RUB"].get("expense", 0) == 0, by_cur
+            eur_rec = next((r for r in snap["money"]["records"]
+                            if r.get("currency") == "EUR" and r.get("amount_minor") == 123456), None)
+            assert eur_rec, snap["money"]["records"][:3]
+            print("money EUR european format: OK", flush=True)
+
+            # ALL view: USD income exists, EUR expense separate (no cross-sum)
+            assert by_cur.get("USD", {}).get("income", 0) >= 100000 or \
+                snap["money"]["totals"]["income"] >= 100000, by_cur
+            assert snap.get("currency") == "ALL", snap.keys()
+
+            # currency filter USD -> only USD rows, EUR disappears
+            await ws.send(json.dumps({"type": "planner", "period": "month",
+                                      "currency": "USD"}))
+            filt = None
+            for _ in range(5):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                if m.get("type") == "planner":
+                    filt = m
+                    break
+            assert filt and filt.get("currency") == "USD", filt
+            assert all(r.get("currency") == "USD"
+                       for r in filt["money"]["records"][:20]), filt["money"]["records"][:3]
+            assert "EUR" in (filt.get("currencies") or []), filt.get("currencies")
+            print("money currency filter USD: OK", flush=True)
+
+            # back to ALL, then cleanup the EUR smoke row
+            await ws.send(json.dumps({"type": "planner", "period": "month",
+                                      "currency": "ALL"}))
+            for _ in range(5):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                if m.get("type") == "planner":
+                    break
+            await ws.send(json.dumps({"type": "money-delete", "id": eur_rec["id"]}))
+            snap = await _wait_planner(ws)
+            by_cur2 = snap["money"]["totals"].get("by_currency") or {}
+            assert by_cur2.get("EUR", {}).get("expense", 0) == 0, by_cur2
+            print("money EUR cleanup: OK", flush=True)
+
             # invalid amount -> error event
             await ws.send(json.dumps({"type": "money-add", "record": {
                 "kind": "expense", "amount": "abc"}}))

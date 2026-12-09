@@ -163,6 +163,47 @@
         </form>
       </div>
 
+      <div class="card config-card">
+        <h3 class="card-title">Настройки браузера (слух и голос)</h3>
+        <p class="muted">Для браузерного контура: язык распознавания и озвучки, голос системы,
+        скорость, тон и громкость. Сохраняются на этом устройстве и применяются сразу к диалогу.</p>
+        <form id="browserVoiceForm">
+          <div class="field">
+            <label for="bvLang">Язык слуха и голоса</label>
+            <select id="bvLang">
+              <option value="ru-RU">Русский (ru-RU)</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (GB)</option>
+              <option value="de-DE">Deutsch</option>
+              <option value="es-ES">Español</option>
+              <option value="fr-FR">Français</option>
+              <option value="pl-PL">Polski</option>
+              <option value="uk-UA">Українська</option>
+              <option value="kk-KZ">Қазақша</option>
+            </select>
+            <label for="bvVoice">Голос системы (браузерный синтез)</label>
+            <select id="bvVoice">
+              <option value="">Системный по умолчанию</option>
+            </select>
+            <label for="bvRate">Скорость озвучки: <span id="bvRateVal">1.0</span></label>
+            <input id="bvRate" type="range" min="0.5" max="2" step="0.1" value="1">
+            <label for="bvPitch">Тон голоса: <span id="bvPitchVal">1.0</span></label>
+            <input id="bvPitch" type="range" min="0" max="2" step="0.1" value="1">
+            <label for="bvVolume">Громкость: <span id="bvVolumeVal">1.0</span></label>
+            <input id="bvVolume" type="range" min="0" max="1" step="0.1" value="1">
+            <label for="bvPhrase">Фраза для проверки</label>
+            <input id="bvPhrase" type="text" placeholder="Bastet на связи. Проверка голоса.">
+            <label class="check-row"><input id="bvInterim" type="checkbox"> Показывать промежуточный текст при диктовке</label>
+            <label class="check-row"><input id="bvAutoSend" type="checkbox"> После распознавания сразу отправлять помощнику</label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Сохранить настройки</button>
+            <button type="button" class="btn btn-ghost" id="bvTestBtn">Прочитать фразу</button>
+          </div>
+          <p class="muted" id="bvStatus" role="status"></p>
+        </form>
+      </div>
+
       <div class="card voice-test-card">
         <h3 class="card-title">Проверка голосового контура</h3>
         <p class="muted">Микрофон пробуется в браузере: нажмите, разрешите доступ и скажите фразу — распознанный текст уйдёт помощнику (перебивание ответа работает: во время озвучки можно снова нажать микрофон).</p>
@@ -230,6 +271,8 @@
           </div>
         </div>
         <p class="muted" id="moneyPeriodLabel"></p>
+        <div class="currency-filter" id="moneyCurrencyFilter" role="tablist" aria-label="Валюта денег"></div>
+        <p class="muted" id="moneyCurrencyNote"></p>
         <div class="money-totals" id="moneyTotals"></div>
         <div class="money-bars" id="moneyBars" aria-hidden="true"></div>
         <div id="moneyList" class="money-list"><p class="muted">Записей за период пока нет.</p></div>
@@ -244,6 +287,24 @@
               <option value="expense">Расход</option>
               <option value="income">Доход</option>
               <option value="plan">План</option>
+            </select>
+            <label for="moneyCurrency">Валюта</label>
+            <select id="moneyCurrency">
+              <option value="USD">Доллар (USD)</option>
+              <option value="EUR">Евро (EUR)</option>
+              <option value="GBP">Фунт (GBP)</option>
+              <option value="CHF">Франк (CHF)</option>
+              <option value="PLN">Злотый (PLN)</option>
+              <option value="CZK">Крона (CZK)</option>
+              <option value="HUF">Форинт (HUF)</option>
+              <option value="SEK">Крона SEK</option>
+              <option value="NOK">Крона NOK</option>
+              <option value="DKK">Крона DKK</option>
+              <option value="AED">Дирхам (AED)</option>
+              <option value="TRY">Лира (TRY)</option>
+              <option value="UAH">Гривна (UAH)</option>
+              <option value="KZT">Тенге (KZT)</option>
+              <option value="RUB">Рубль (RUB)</option>
             </select>
             <label for="moneyAmount">Сумма</label>
             <input id="moneyAmount" type="text" inputmode="decimal" placeholder="250 или 250.50" autocomplete="off">

@@ -206,6 +206,11 @@ body {
 .period-tabs { display: flex; gap: var(--space-1); }
 .pending-card { border-color: var(--color-warning); }
 
+/* --- voice & hearing settings + money currency filter --- */
+.check-row { display: flex; align-items: center; gap: var(--space-2); }
+.currency-filter { display: flex; gap: var(--space-1); flex-wrap: wrap; margin-bottom: var(--space-2); }
+.money-item .rec-currency { font-weight: 600; }
+
 /* --- floating widget button (S01 entry) --- */
 .fab {
   position: fixed; right: var(--space-6); bottom: var(--space-6);
