@@ -27,3 +27,14 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   renders, script errors none observed (check console log). Harder than
   expected: PowerShell hangs on long-running foreground python output —
   redirect to UTF-16 files and read them instead.
+- BRAIN BYOK presets (Cline-style) · 2026-12-09 · partial ·
+  brains.py BYOK_PRESETS (openai/gemini/openrouter/deepseek/groq/mistral/
+  ollama/custom): base_url + suggested model + key hint prefill; check()
+  does a real GET /models; status carries preset/preset_label/key_set;
+  server select_brain applies preset prefill; WS probe-byok (offloaded,
+  saves nothing); hello carries brain_presets. UI S03: operator select
+  with autofill, key hint, "Проверить ключ" fills the model datalist.
+  Key stored only in local SQLite on the device. Smoke PASS incl.
+  presets, probe-no-key honest failure (real HTTP 401 from operator),
+  gemini preset select round-trip. Bug caught by smoke: ProviderStatus
+  built without required state field crashed hello (WS closed silently).

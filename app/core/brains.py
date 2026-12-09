@@ -18,6 +18,83 @@ import urllib.request
 from dataclasses import dataclass, field
 
 
+BYOK_PRESETS: dict[str, dict] = {
+    # id -> preset. base_url = OpenAI-compatible root; model = suggested default.
+    "openai": {
+        "label": "OpenAI (ChatGPT)",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+        "suggested_models": ["gpt-4o-mini", "gpt-4o"],
+        "key_hint": "sk-… из кабинета OpenAI (platform.openai.com → API keys)",
+        "needs_key": True,
+    },
+    "gemini": {
+        "label": "Google Gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.0-flash",
+        "suggested_models": ["gemini-2.0-flash", "gemini-2.5-flash"],
+        "key_hint": "Ключ из Google AI Studio (aistudio.google.com → API keys)",
+        "needs_key": True,
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "openai/gpt-4o-mini",
+        "suggested_models": ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001"],
+        "key_hint": "sk-or-… из openrouter.ai → Settings → API Keys",
+        "needs_key": True,
+    },
+    "deepseek": {
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "suggested_models": ["deepseek-chat"],
+        "key_hint": "Ключ из platform.deepseek.com → API keys",
+        "needs_key": True,
+    },
+    "groq": {
+        "label": "Groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "llama-3.3-70b-versatile",
+        "suggested_models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+        "key_hint": "gsk_… из console.groq.com → API Keys",
+        "needs_key": True,
+    },
+    "mistral": {
+        "label": "Mistral AI",
+        "base_url": "https://api.mistral.ai/v1",
+        "model": "mistral-small-latest",
+        "suggested_models": ["mistral-small-latest", "mistral-medium-latest"],
+        "key_hint": "Ключ из console.mistral.ai → API keys",
+        "needs_key": True,
+    },
+    "ollama": {
+        "label": "Ollama (локально, свой ПК)",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "model": "",
+        "suggested_models": [],
+        "key_hint": "Ключ не нужен: локальный рантайм отвечает без ключа",
+        "needs_key": False,
+    },
+    "custom": {
+        "label": "Свой адрес (OpenAI-совместимый)",
+        "base_url": "",
+        "model": "",
+        "suggested_models": [],
+        "key_hint": "Адрес и ключ вашего сервиса (LM Studio, vLLM и т.п.)",
+        "needs_key": True,
+    },
+}
+
+
+def _split_v1(base_url: str) -> str:
+    """Strip a trailing /chat/completions or /models so joins stay clean."""
+    url = (base_url or "").rstrip("/")
+    for suffix in ("/chat/completions", "/models"):
+        if url.endswith(suffix):
+            return url[: -len(suffix)].rstrip("/")
+    return url
+
 @dataclass
 class BrainReply:
     text: str
@@ -33,6 +110,9 @@ class ProviderStatus:
     state: str  # not-configured | searching | found | connected | error
     detail: str = ""
     models: list[str] = field(default_factory=list)
+    preset: str = ""
+    preset_label: str = ""
+    key_set: bool = False
 
 
 class BrainProvider:
@@ -95,40 +175,100 @@ class SubscriptionBrain(BrainProvider):
 
 
 class ByokBrain(BrainProvider):
-    """Customer's own cloud key (OpenAI-compatible chat completions)."""
+    """Customer's own cloud key (OpenAI-compatible chat completions).
+
+    Presets (openai/gemini/openrouter/deepseek/groq/mistral/ollama/custom)
+    only pre-fill base_url + suggested model; afterwards everything is
+    edited by the customer. check() does a real GET /models so the UI can
+    say honestly whether the key works before saving.
+    """
 
     id = "byok"
     kind = "byok"
 
-    def __init__(self, base_url: str = "", api_key: str = "", model: str = "") -> None:
-        self.base_url = base_url.rstrip("/")
+    def __init__(self, base_url: str = "", api_key: str = "", model: str = "",
+                 preset: str = "") -> None:
+        self.base_url = _split_v1(base_url)
         self.api_key = api_key
         self.model = model
+        self.preset = preset or "custom"
+
+    def _headers(self) -> dict:
+        h = {"Content-Type": "application/json"}
+        if self.api_key:
+            h["Authorization"] = f"Bearer {self.api_key}"
+        return h
+
+    def check(self, timeout: float = 10.0) -> dict:
+        """Probe GET /models. Returns {ok, models, error}; never raises."""
+        if not self.base_url:
+            return {"ok": False, "models": [], "error": "Не указан адрес оператора"}
+        req = urllib.request.Request(self.base_url + "/models",
+                                     headers=self._headers(), method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return {"ok": False, "models": [],
+                    "error": f"Оператор ответил HTTP {exc.code} — ключ или модель не приняты"}
+        except (urllib.error.URLError, ValueError, TimeoutError) as exc:
+            return {"ok": False, "models": [], "error": f"Оператор не отвечает: {exc}"}
+        models = [str(m.get("id")) for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+        if not models:
+            return {"ok": False, "models": [],
+                    "error": "Оператор ответил, но список моделей пуст"}
+        return {"ok": True, "models": models[:50], "error": ""}
 
     def status(self) -> ProviderStatus:
-        if not self.base_url or not self.api_key or not self.model:
-            return ProviderStatus(id=self.id, kind=self.kind, state="not-configured",
-                                  detail="Укажите адрес облака, свой ключ и модель")
-        return ProviderStatus(id=self.id, kind=self.kind, state="found",
-                              detail=f"Модель {self.model} задана; проверка — на этапе backend")
+        preset = BYOK_PRESETS.get(self.preset, {})
+        label = preset.get("label", "")
+        base = ProviderStatus(id=self.id, kind=self.kind, state="not-configured",
+                              preset=self.preset, preset_label=label,
+                              key_set=bool(self.api_key))
+        if not self.base_url:
+            base.state = "not-configured"
+            base.detail = "Выберите оператора и вставьте свой ключ — или оставьте демо-мозг"
+            return base
+        if preset.get("needs_key", True) and not self.api_key:
+            base.state = "not-configured"
+            base.detail = f"Оператор «{label}» выбран, но ключ не вставлен"
+            return base
+        if not self.model:
+            base.state = "found"
+            base.detail = f"Оператор «{label}» задан; выберите модель после проверки ключа"
+            base.models = list(preset.get("suggested_models", []))
+            return base
+        base.state = "found"
+        base.detail = f"{label}: модель {self.model} задана; ключ сохранён на этом устройстве"
+        base.models = [self.model]
+        return base
 
     def reply(self, prompt: str, history: list[dict]) -> BrainReply:
-        if not self.base_url or not self.api_key:
+        preset = BYOK_PRESETS.get(self.preset, {})
+        if not self.base_url:
             return BrainReply(text="", provider=self.id,
-                              error="Свой ключ не задан: заполните карточку BYOK в Студии «Мозг».")
+                              error="Свой ключ не задан: выберите оператора в Студии «Мозг».")
+        if preset.get("needs_key", True) and not self.api_key:
+            return BrainReply(text="", provider=self.id,
+                              error="Свой ключ не задан: вставьте ключ оператора в Студии «Мозг».")
+        if not self.model:
+            return BrainReply(text="", provider=self.id,
+                              error="Модель не выбрана: нажмите «Проверить ключ» и выберите модель.")
         payload = json.dumps({
             "model": self.model,
             "messages": history + [{"role": "user", "content": prompt}],
         }).encode("utf-8")
         req = urllib.request.Request(
             self.base_url + "/chat/completions", data=payload, method="POST",
-            headers={"Content-Type": "application/json",
-                     "Authorization": f"Bearer {self.api_key}"})
+            headers=self._headers())
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - customer-chosen URL
                 data = json.loads(resp.read().decode("utf-8"))
             text = data["choices"][0]["message"]["content"]
             return BrainReply(text=text, provider=self.id, model=self.model)
+        except urllib.error.HTTPError as exc:
+            return BrainReply(text="", provider=self.id,
+                              error=f"Облако по своему ключу не ответило (HTTP {exc.code})")
         except (urllib.error.URLError, KeyError, IndexError, ValueError) as exc:
             return BrainReply(text="", provider=self.id,
                               error=f"Облако по своему ключу не ответило: {exc}")

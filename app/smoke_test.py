@@ -55,6 +55,22 @@ async def main() -> int:
             assert {"echo", "subscription", "byok", "local"} <= ids, ids
             print("providers:", sorted(ids), flush=True)
 
+            # BYOK operator presets (Cline-style choice) ride along in hello
+            presets = hello.get("brain_presets") or {}
+            assert {"openai", "gemini", "openrouter", "deepseek",
+                    "groq", "mistral", "ollama", "custom"} <= set(presets), presets.keys()
+            assert presets["openai"]["base_url"] == "https://api.openai.com/v1", presets["openai"]
+            assert "generativelanguage.googleapis.com" in presets["gemini"]["base_url"], presets["gemini"]  # noqa: E501
+            assert presets["ollama"]["needs_key"] is False, presets["ollama"]
+            print("byok presets:", sorted(presets), flush=True)
+
+            # probe without a key: honest failure, nothing saved
+            await ws.send(json.dumps({"type": "probe-byok",
+                                      "config": {"byok_preset": "openai"}}))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+            assert msg["type"] == "byok-probe" and msg.get("ok") is False, msg
+            print("byok probe (no key):", (msg.get("error") or "")[:70], flush=True)
+
             # voice providers present in hello
             vs = hello.get("voice") or {}
             ears_ids = {p["id"] for p in vs.get("ears", [])}
@@ -86,6 +102,21 @@ async def main() -> int:
             msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
             assert msg["type"] == "providers" and msg["active_brain"] == "echo", msg
             print("brain select: OK", flush=True)
+
+            # BYOK preset select: gemini prefill (url + suggested model) saved
+            await ws.send(json.dumps({"type": "select", "provider": "byok",
+                                      "config": {"byok_preset": "gemini"}}))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            assert msg["type"] == "providers" and msg["active_brain"] == "byok", msg
+            byok = next(p for p in msg["providers"] if p["id"] == "byok")
+            assert byok["preset"] == "gemini" and "Gemini" in byok["preset_label"], byok
+            assert byok["state"] == "not-configured" and byok["key_set"] is False, byok
+            print("byok preset select: OK", flush=True)
+
+            # back to echo so the slice below stays deterministic
+            await ws.send(json.dumps({"type": "select", "provider": "echo", "config": {}}))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            assert msg["active_brain"] == "echo", msg
 
             # voice select round-trip: none (no speech) then back to browser
             await ws.send(json.dumps({"type": "voice-select", "kind": "voice", "provider": "none"}))

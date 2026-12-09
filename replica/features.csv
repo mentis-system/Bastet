@@ -1,7 +1,7 @@
 feature,area,priority,original,clone,notes
 Voice conversation by name with interruption,conversation,must,yes,partial,browser Web Speech loop (dictation + spoken replies + barge-in stop) wired; offline Vosk/Piper providers exist behind interfaces with honest not-configured statuses on Python 3.14 (wheels missing), server path 3.11/3.12
 Text chat with images and diagrams in replies,conversation,must,yes,partial,text chat works end-to-end (slice); images/diagrams pending
-Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,partial,provider cards + local runtime probe (Ollama/LM Studio shape) work in slice; full backend wiring next
+Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,partial,BYOK operator presets (OpenAI/Gemini/OpenRouter/DeepSeek/Groq/Mistral/Ollama/custom) with address/model prefill, real key check via GET /models, key stored only on device; local runtime probe works; full backend wiring next
 Vendor subscription cloud brain (no key knowledge needed),business,must,no,no,our subscription service; main revenue, keys held by vendor
 Self-installed local AI by capable customer,business,must,no,no,client installs runtime himself; we give wizard and supported list
 Paid specialist setup service (local AI/server),business,could,no,no,white-glove onboarding for a fee

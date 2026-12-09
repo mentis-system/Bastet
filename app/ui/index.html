@@ -84,12 +84,24 @@
             <input id="cfgSubKey" type="password" placeholder="ключ из личного кабинета">
           </div>
           <div class="field" data-cfg="byok" hidden>
-            <label for="cfgByokUrl">Адрес вашего облака</label>
+            <label for="cfgByokPreset">Оператор (как в Cline: выбрали — адрес подставился)</label>
+            <select id="cfgByokPreset">
+              <option value="custom">Свой адрес (OpenAI-совместимый)</option>
+            </select>
+            <p class="muted" id="byokPresetHint"></p>
+            <label for="cfgByokUrl">Адрес оператора</label>
             <input id="cfgByokUrl" type="text" placeholder="https://api…/v1">
             <label for="cfgByokKey">Ваш API-ключ</label>
-            <input id="cfgByokKey" type="password" placeholder="sk-…">
+            <input id="cfgByokKey" type="password" placeholder="sk-…" autocomplete="off">
+            <p class="muted" id="byokKeyHint">Ключ хранится только на этом устройстве и уходит напрямую оператору. Мы его не видим и не отправляем на свои серверы.</p>
             <label for="cfgByokModel">Модель</label>
-            <input id="cfgByokModel" type="text" placeholder="название модели">
+            <input id="cfgByokModel" type="text" placeholder="название модели" list="byokModelList">
+            <datalist id="byokModelList"></datalist>
+            <p class="muted" id="byokModelsNote"></p>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="byokProbeBtn">Проверить ключ</button>
+            </div>
+            <p class="muted" id="byokProbeStatus" role="status"></p>
           </div>
           <div class="field" data-cfg="local" hidden>
             <label for="cfgLocalUrl">Адрес локального рантайма</label>

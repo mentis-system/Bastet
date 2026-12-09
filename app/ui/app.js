@@ -79,6 +79,8 @@ const PROVIDER_STATE_LABELS = {
 let ws = null;
 let selectedProviderForConfig = null;
 let providers = [];
+let byokPresets = null; // catalog from core hello (id -> preset)
+let byokPresetId = "custom";
 let voiceState = null; // {ears:[], voices:[], active_ears, active_voice}
 let speakEnabled = true;
 let listening = false;
@@ -220,7 +222,9 @@ function addError(text) {
 function renderProviders(list) {
   providers = list || [];
   const active = providers.find((p) => p.active);
-  els.activeBrainBadge.textContent = "мозг: " + (active ? (PROVIDER_META[active.id]?.title || active.id) : "—");
+  let badge = active ? (PROVIDER_META[active.id]?.title || active.id) : "—";
+  if (active && active.id === "byok" && active.preset_label) badge = active.preset_label;
+  els.activeBrainBadge.textContent = "мозг: " + badge;
   els.providerGrid.innerHTML = "";
   if (!providers.length) {
     els.providerGrid.innerHTML = '<p class="muted">Источники ещё не проверены.</p>';
@@ -248,16 +252,69 @@ function renderProviders(list) {
     btn.type = "button";
     btn.className = "btn " + (p.active ? "btn-ghost" : "btn-primary") + " btn-sm";
     btn.textContent = p.active ? "Настроить" : "Выбрать этот мозг";
-    btn.addEventListener("click", () => openConfig(p.id));
+    btn.addEventListener("click", () => {
+      openConfig(p.id);
+      if (p.id === "byok") applyByokPreset(p.preset || byokPresetId, { keepModel: true });
+    });
     card.append(h, pill, blurb, detail, models, btn);
     els.providerGrid.appendChild(card);
   }
 }
 
+function byokEl(id) { return document.getElementById(id); }
+
+function applyByokPreset(presetId, opts) {
+  byokPresetId = presetId || "custom";
+  opts = opts || {};
+  const sel = byokEl("cfgByokPreset");
+  if (sel) sel.value = byokPresetId;
+  const preset = (byokPresets || {})[byokPresetId] || {};
+  // On change: prefill address/model. On open: keep what the user typed/saved.
+  if (!opts.keepUrl && !opts.keepModel) {
+    byokEl("cfgByokUrl").value = preset.base_url || "";
+    if (preset.model) byokEl("cfgByokModel").value = preset.model;
+  } else if (!opts.keepModel && preset.model) {
+    byokEl("cfgByokModel").value = preset.model;
+  }
+  byokEl("byokPresetHint").textContent = preset.key_hint || "";
+  byokEl("byokKeyHint").textContent = preset.needs_key === false
+    ? "Ключ не нужен: локальный рантайм отвечает без ключа. Он хранится только на этом устройстве."
+    : "Где взять ключ: " + (preset.key_hint || "") + " Ключ хранится только на этом устройстве и уходит напрямую оператору.";
+  byokEl("byokProbeStatus").textContent = "";
+  const dl = byokEl("byokModelList");
+  dl.innerHTML = "";
+  (preset.suggested_models || []).forEach((m) => {
+    const o = document.createElement("option"); o.value = m; dl.appendChild(o);
+  });
+  byokEl("byokModelsNote").textContent = (preset.suggested_models || []).length
+    ? "Подсказки моделей: " + preset.suggested_models.join(", ") + ". Нажмите «Проверить ключ» — появятся все доступные вашему ключу."
+    : "Нажмите «Проверить ключ» — подтянутся модели оператора.";
+}
+
+function fillByokPresets(presets) {
+  byokPresets = presets || {};
+  const sel = byokEl("cfgByokPreset");
+  if (!sel) return;
+  sel.innerHTML = "";
+  Object.keys(byokPresets).forEach((id) => {
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = byokPresets[id].label || id;
+    sel.appendChild(o);
+  });
+  const byok = (providers || []).find((p) => p.id === "byok");
+  applyByokPreset((byok && byok.preset) || "custom", { keepUrl: true, keepModel: true });
+}
+
 function collectionConfig(providerId) {
   const v = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ""; };
   if (providerId === "subscription") return { subscription_url: v("cfgSubIdx"), subscription_key: v("cfgSubKey") };
-  if (providerId === "byok") return { byok_url: v("cfgByokUrl"), byok_key: v("cfgByokKey"), byok_model: v("cfgByokModel") };
+  if (providerId === "byok") return {
+    byok_preset: byokPresetId,
+    byok_url: v("cfgByokUrl"),
+    byok_key: v("cfgByokKey"),
+    byok_model: v("cfgByokModel"),
+  };
   if (providerId === "local") return { local_url: v("cfgLocalUrl") || "http://127.0.0.1:11434" };
   return {};
 }
@@ -419,6 +476,16 @@ els.probeBtn.addEventListener("click", () => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "probe" }));
 });
 
+byokEl("cfgByokPreset").addEventListener("change", (e) => {
+  applyByokPreset(e.target.value);
+});
+
+byokEl("byokProbeBtn").addEventListener("click", () => {
+  if (!wsOpen()) { byokEl("byokProbeStatus").textContent = "Нет связи с ядром."; return; }
+  byokEl("byokProbeStatus").textContent = "Проверяю ключ у оператора…";
+  ws.send(JSON.stringify({ type: "probe-byok", config: collectionConfig("byok") }));
+});
+
 els.configForm.addEventListener("submit", (e) => {
   e.preventDefault();
   if (!selectedProviderForConfig || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -443,6 +510,7 @@ function handleServerMessage(data) {
       els.messages.innerHTML = "";
       (data.history || []).forEach(addMessage);
       renderProviders(data.providers || []);
+      if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
       setWidgetState(data.state || "idle");
@@ -464,6 +532,22 @@ function handleServerMessage(data) {
     case "voice":
       renderVoiceProviders(data.voice);
       break;
+    case "byok-probe": {
+      const st = byokEl("byokProbeStatus");
+      if (data.ok) {
+        const dl = byokEl("byokModelList");
+        dl.innerHTML = "";
+        (data.models || []).forEach((m) => {
+          const o = document.createElement("option"); o.value = m; dl.appendChild(o);
+        });
+        st.textContent = "Ключ работает: доступно моделей: " + (data.models || []).length +
+          ". Модель можно выбрать из списка в поле «Модель» (начните печатать).";
+        byokEl("byokModelsNote").textContent = "Модели от оператора: " + (data.models || []).slice(0, 8).join(", ") + "…";
+      } else {
+        st.textContent = "Проверка не прошла: " + (data.error || "неизвестная ошибка");
+      }
+      break;
+    }
     case "error":
       setWidgetState("error");
       addError(data.text);

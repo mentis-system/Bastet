@@ -22,7 +22,7 @@ from websockets.asyncio.server import serve
 from websockets.http11 import Response
 from websockets.datastructures import Headers  # noqa: F401  (re-exported for tests)
 
-from core.brains import ByokBrain, EchoBrain, LocalBrain, SubscriptionBrain
+from core.brains import BYOK_PRESETS, ByokBrain, EchoBrain, LocalBrain, SubscriptionBrain
 from core.state import State
 from core.voice import build_voice_providers
 
@@ -58,7 +58,8 @@ class Core:
             "byok": ByokBrain(
                 base_url=cfg.get("byok_url", ""),
                 api_key=cfg.get("byok_key", ""),
-                model=cfg.get("byok_model", "")),
+                model=cfg.get("byok_model", ""),
+                preset=cfg.get("byok_preset", "custom")),
             "local": LocalBrain(base_url=cfg.get("local_url", "http://127.0.0.1:11434")),
         }
 
@@ -70,6 +71,8 @@ class Core:
                 "id": st.id, "kind": st.kind, "state": st.state,
                 "detail": st.detail, "models": st.models,
                 "active": pid == self.active_id,
+                "preset": st.preset, "preset_label": st.preset_label,
+                "key_set": st.key_set,
             })
         return out
 
@@ -110,7 +113,17 @@ class Core:
         if provider_id not in self.brains:
             return {"ok": False, "error": f"Неизвестный источник мозга: {provider_id}"}
         cfg = self.state.get_json_setting("brain_config", {})
-        for k, v in (config or {}).items():
+        config = dict(config or {})
+        if provider_id == "byok":
+            preset_id = config.get("byok_preset", "")
+            preset = BYOK_PRESETS.get(preset_id) if preset_id else None
+            if preset is not None:
+                cfg["byok_preset"] = preset_id
+                if not config.get("byok_url"):
+                    cfg["byok_url"] = preset["base_url"]
+                if not config.get("byok_model") and preset["model"]:
+                    cfg["byok_model"] = preset["model"]
+        for k, v in config.items():
             if v:
                 cfg[k] = v
         self.state.set_json_setting("brain_config", cfg)
@@ -160,6 +173,7 @@ class Core:
                 "type": "hello",
                 "history": self.state.history(50),
                 "providers": self.provider_statuses(),
+                "brain_presets": BYOK_PRESETS,
                 "voice": self.voice_statuses(),
                 "active_brain": self.active_id,
                 "state": "idle",
@@ -187,6 +201,21 @@ class Core:
                 elif kind == "probe-voice":
                     await ws.send(json.dumps({"type": "voice",
                                                "voice": self.voice_statuses()}, ensure_ascii=False))
+                elif kind == "probe-byok":
+                    # Real GET /models against the operator with the typed key;
+                    # nothing is saved here. Offloaded: sync HTTP in loop deadlocks.
+                    cfg_in = data.get("config") or {}
+                    preset_id = cfg_in.get("byok_preset", "") or ""
+                    preset = BYOK_PRESETS.get(preset_id, {})
+                    saved = self.state.get_json_setting("brain_config", {})
+                    probe = ByokBrain(
+                        base_url=cfg_in.get("byok_url") or preset.get("base_url", "") or saved.get("byok_url", ""),
+                        api_key=cfg_in.get("byok_key") or saved.get("byok_key", ""),
+                        model=cfg_in.get("byok_model") or preset.get("model", "") or saved.get("byok_model", ""),
+                        preset=preset_id or "custom")
+                    res = await asyncio.to_thread(probe.check)
+                    await ws.send(json.dumps({"type": "byok-probe", **res},
+                                             ensure_ascii=False))
                 elif kind == "probe":
                     await ws.send(json.dumps({"type": "providers",
                                                "providers": self.provider_statuses()},
