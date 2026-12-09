@@ -3,3 +3,6 @@ __pycache__/
 app/state/
 app/smoke-out.txt
 app/smoke-err.txt
+
+app/srv-*.txt
+app/smoke-*.txt
