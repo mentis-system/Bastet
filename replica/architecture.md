@@ -53,7 +53,7 @@ timestamptz (UTC), деньги — целые миноры (копейки) + �
 доступ — одна авторизационная проверка на запрос в слое данных
 (на сервере заказчика БД одна на семью/компанию; RLS не нужен).
 
-Таблицы (17): users, devices, characters, memory_notes, events, money_records,
+Таблицы (19, включая task_journal и sync_log): users, devices, characters, memory_notes, events, money_records,
 reminders, tasks (шаги — в tasks.steps jsonb + журнал отдельной таблицей task_journal),
 contacts, invites, clients/deals, plugin_skills, doc_scans, route_requests,
 vault_items, mail_accounts, smart_devices + sync_log (журнал синхронизации).
@@ -118,7 +118,7 @@ vault_items, mail_accounts, smart_devices + sync_log (журнал синхро�
 
 ## Output
 
-architecture.md (этот файл), schema.sql (17 таблиц + sync_log = 18 таблиц).
+architecture.md (этот файл), schema.sql (19 таблиц, включая task_journal и sync_log).
 Стек одной строкой: Python+pywebview desktop core, WebView Android, SQLite локально +
 Postgres на своём сервере заказчика, сменные модули мозга/слуха/голоса и транспорта синхронизации.
 Риск №1: голосовой контур (VAD/AEC, перебивание). Риск №2: конфликты синхронизации github-транспорта. Риск №3: интеграция локальных LLM-рантаймов разных заказчиков.
