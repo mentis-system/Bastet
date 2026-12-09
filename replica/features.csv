@@ -1,0 +1,39 @@
+feature,area,priority,original,clone,notes
+Voice conversation by name with interruption,conversation,must,yes,no,barging-in part of core loop
+Text chat with images and diagrams in replies,conversation,must,yes,no,
+Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,no,own keys or local only; never original cloud
+First-run wizard finds server/model,setup,must,yes,no,LAN discovery on own network
+Risky actions ask Yes before doing,safety,must,yes,no,
+Calendar month/list and voice add with confirmation,calendar,must,yes,no,conflict warning; undo button
+Money income/expense/balance/categories/graph by period,money,must,yes,no,calculator not mental math; budgets as plans
+Memory notes with change history, memory,must,yes,no,"notes can be superseded; ask on contradiction"
+Reminders alarms timers clocks,reminders,must,yes,no,original adds screenshot; ours optional by profile
+Background big tasks with plan steps and journal,tasks,must,yes,no,step map N of M; waiting-confirm state
+Widget with avatar states and hide,ui,must,yes,no,own visual design; states functionally same
+Studio settings with search and feature toggles,ui,must,yes,no,
+Characters team with own voices and speed,characters,must,yes,no,own names/voices/images only
+Owner voice verification (ours only),security,must,no,no,unique differentiator; strangers not served
+Git-based shared memory via customer private GitHub,memory,must,no,no,unique; no servers; key local only
+OCR of screen text photo and scans,documents,should,yes,no,amounts never auto-posted without confirm
+Print by voice,documents,should,yes,no,
+Route building in external maps (modes),navigation,should,yes,no,map provides time and turns
+QR barcode and marking scanner,scanner,should,yes,no,phone/web camera
+Close contacts messages files calls,contacts,should,yes,no,own channels only
+Family shared budget,family,should,yes,no,
+Child mode and senior-friendly mode,modes,should,yes,no,profile presets for customer
+Mail connect read and reply,mail,should,yes,no,via customer mailbox credentials
+Radio and own music playback,media,should,yes,no,
+Full-screen visual scenes (particles),ui,should,yes,no,own generated assets only
+Email of progress done list (todo achievements), productivity,could,yes,no,
+Company tasks to employees/work orders,work,could,yes,no,customer profile only
+Light CRM deals next step who owes,work,could,yes,no,customer profile only
+Mailing to clients/employees each own letter,work,could,yes,no,
+Website builder and site chat widget,work,could,yes,no,
+Business kits (cafe / booking),work,could,yes,no,presets not core
+Plugins skills MCP servers,extensibility,could,yes,no,own permission model
+Password vault and full snapshot restore,security,could,yes,no,
+Smart home Home Assistant TV devices,home,could,yes,no,customer hardware dependent
+Multi-device one assistant LAN offline mode,devices,could,yes,no,own sync not original site
+Original servers accounts balance and domains,independence,skip,yes,skip,proprietary infrastructure not cloned
+Original characters voices images and texts,independence,skip,yes,skip,assets are theirs; we generate our own
+Original user network and partner marketplace,independence,skip,yes,skip,network effect is not rebuildable as dependency
