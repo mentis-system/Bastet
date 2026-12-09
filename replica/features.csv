@@ -2,6 +2,9 @@ feature,area,priority,original,clone,notes
 Voice conversation by name with interruption,conversation,must,yes,no,barging-in part of core loop
 Text chat with images and diagrams in replies,conversation,must,yes,no,
 Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,no,own keys or local only; never original cloud
+Vendor subscription cloud brain (no key knowledge needed),business,must,no,no,our subscription service; main revenue, keys held by vendor
+Self-installed local AI by capable customer,business,must,no,no,client installs runtime himself; we give wizard and supported list
+Paid specialist setup service (local AI/server),business,could,no,no,white-glove onboarding for a fee
 First-run wizard finds server/model,setup,must,yes,no,LAN discovery on own network
 Risky actions ask Yes before doing,safety,must,yes,no,
 Calendar month/list and voice add with confirmation,calendar,must,yes,no,conflict warning; undo button
@@ -41,7 +44,7 @@ GitHub-account sign-in and private repo memory sync,sync,must,no,no,replace orig
 Works with no server at all (offline core),architecture,must,no,no,local-first: device works offline; sync transport is swappable
 Own-server sync as primary reliable path,sync,must,no,no,our own server module on customer machine; replace original server product
 GitHub git-memory as second sync module,sync,must,no,no,private repo of customer; backup/transfer/no-server mode
-Phone/tablet profile cloud-brain only,profiles,must,no,no,battery friendly; sync via git memory
+Phone/tablet profile cloud-brain only,profiles,must,no,no,battery friendly; sync via own server/path
 PC profile local brain plus cloud fallback,profiles,must,no,no,Ollama/llama.cpp/LM Studio/vLLM class local runtimes
 Optional own 24/7 server module on customer machine,profiles,could,no,no,replace original server product with our open module
 Modular brain/ears/voice providers per device,architecture,must,no,no,swappable modules; shared core and data schema
