@@ -169,6 +169,43 @@ body {
 .actions { display: flex; gap: var(--space-3); flex-wrap: wrap; }
 .form-error { color: var(--color-danger); font: var(--text-sm) var(--font-sans); }
 
+/* --- calendar + money (S05) --- */
+.planner-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.planner-head .card-title { margin: 0; }
+.planner-month-title { flex: 1; text-align: center; min-width: 180px; }
+.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-1); }
+.cal-weekdays { color: var(--color-text-muted); font: var(--text-sm) var(--font-sans); text-align: center; margin-bottom: var(--space-1); }
+.cal-cell {
+  min-height: 52px; padding: var(--space-2); text-align: left; cursor: pointer;
+  background: var(--color-bg); color: var(--color-text);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  font: var(--text-base) var(--font-sans);
+}
+.cal-cell.is-outside { opacity: .35; }
+.cal-cell.is-today { border-color: var(--color-accent); }
+.cal-cell.is-selected { background: var(--color-surface-2); border-color: var(--color-accent-strong); }
+.cal-cell .cal-day { display: block; font: var(--text-sm) var(--font-sans); }
+.cal-cell .cal-count { display: block; color: var(--color-text-muted); font: var(--text-xs) var(--font-sans); margin-top: var(--space-1); }
+.day-list, .money-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.day-item, .money-item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.day-item .muted, .money-item .muted { margin: 0; }
+.money-totals { display: flex; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.money-totals .stat {
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  font: var(--text-base) var(--font-sans);
+}
+.money-bars { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-4); }
+.money-bar { display: flex; align-items: center; gap: var(--space-2); font: var(--text-sm) var(--font-sans); color: var(--color-text-muted); }
+.money-bar .bar-track { flex: 1; height: 8px; background: var(--color-surface-2); border-radius: var(--radius-pill); overflow: hidden; }
+.money-bar .bar-fill { height: 100%; background: var(--color-accent); }
+.period-tabs { display: flex; gap: var(--space-1); }
+.pending-card { border-color: var(--color-warning); }
+
 /* --- floating widget button (S01 entry) --- */
 .fab {
   position: fixed; right: var(--space-6); bottom: var(--space-6);

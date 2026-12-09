@@ -23,6 +23,25 @@ from websockets.asyncio.server import serve  # noqa: E402
 TEST_PORT = 18765
 
 
+async def _wait_planner(ws, tries: int = 8) -> dict:
+    for _ in range(tries):
+        m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+        if m.get("type") == "planner":
+            return m
+    raise AssertionError("no planner broadcast received")
+
+
+async def _planner_roundtrip(ws, title: str) -> dict:
+    """Add a timed event tomorrow 10:00-11:00 local; expect a planner snap."""
+    import datetime as _dt
+    base = _dt.datetime.now().replace(hour=10, minute=0, second=0, microsecond=0) + _dt.timedelta(days=1)
+    start = base.timestamp()
+    end = start + 3600
+    await ws.send(json.dumps({"type": "event-add", "event": {
+        "title": title, "start_at": start, "end_at": end, "source": "manual"}}))
+    return await _wait_planner(ws)
+
+
 async def main() -> int:
     srv_mod.PORT = TEST_PORT
     core = srv_mod.Core()
@@ -145,6 +164,76 @@ async def main() -> int:
             msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
             assert msg["type"] == "voice" and msg["voice"]["active_voice"] == "browser", msg
             print("voice select browser: OK", flush=True)
+
+            # ---- S05 planner: planner in hello ----
+            assert hello.get("planner") and "money" in hello["planner"], hello.get("planner")
+            print("planner in hello: OK", flush=True)
+
+            # add a timed event (no conflict -> saved + planner broadcast)
+            snap = await _planner_roundtrip(ws, "Тест-событие")
+            assert snap["month"]["events"], snap
+            ev1 = snap["month"]["events"][0]
+            print("event add: OK", ev1["title"], flush=True)
+
+            # overlapping event -> pending, not saved yet
+            start = ev1["start_at"] + 1800
+            end = start + 1800
+            await ws.send(json.dumps({"type": "event-add", "event": {
+                "title": "Пересечение", "start_at": start, "end_at": end,
+                "source": "manual"}}))
+            got_pending = None
+            for _ in range(5):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                if m.get("type") == "planner-pending":
+                    got_pending = m["pending"]
+                    break
+                if m.get("type") == "event-ok" and m.get("pending"):
+                    got_pending = m["pending"]
+                    break
+            assert got_pending, "expected pending for overlapping event"
+            assert got_pending["conflicts"], got_pending
+            print("event conflict -> pending: OK", flush=True)
+
+            # confirm it -> saved (planner broadcast)
+            await ws.send(json.dumps({"type": "event-confirm", "id": got_pending["id"]}))
+            snap = await _wait_planner(ws)
+            titles = {e["title"] for e in snap["month"]["events"]}
+            assert "Пересечение" in titles, titles
+            print("event confirm: OK", flush=True)
+
+            # money: expense + income -> totals
+            await ws.send(json.dumps({"type": "money-add", "record": {
+                "kind": "expense", "amount": "250.50", "category": "food",
+                "note": "smoke coffee"}}))
+            snap = await _wait_planner(ws)
+            assert snap["money"]["totals"]["expense"] >= 25050, snap["money"]["totals"]
+            rec_id = snap["money"]["records"][0]["id"]
+            print("money add expense: OK", flush=True)
+
+            await ws.send(json.dumps({"type": "money-add", "record": {
+                "kind": "income", "amount": "1000", "category": "income_other"}}))
+            snap = await _wait_planner(ws)
+            tot = snap["money"]["totals"]
+            assert tot["income"] >= 100000 and tot["balance_minor"] == tot["income"] - tot["expense"], tot
+            print("money totals/balance: OK", flush=True)
+
+            # undo the expense
+            await ws.send(json.dumps({"type": "money-delete", "id": rec_id}))
+            snap = await _wait_planner(ws)
+            assert snap["money"]["totals"]["expense"] < 25050, snap["money"]["totals"]
+            print("money undo: OK", flush=True)
+
+            # invalid amount -> error event
+            await ws.send(json.dumps({"type": "money-add", "record": {
+                "kind": "expense", "amount": "abc"}}))
+            err_text = ""
+            for _ in range(5):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                if m.get("type") == "error":
+                    err_text = m.get("text", "")
+                    break
+            assert err_text, "expected error for bad amount"
+            print("money bad amount -> error: OK", flush=True)
 
     print("SMOKE PASS", flush=True)
     return 0

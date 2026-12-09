@@ -40,6 +40,33 @@ const els = {
   voiceTestMicBtn: $("#voiceTestMicBtn"),
   voiceTestSpeakBtn: $("#voiceTestSpeakBtn"),
   voiceTestStatus: $("#voiceTestStatus"),
+  calGrid: $("#calGrid"),
+  calMonthTitle: $("#calMonthTitle"),
+  calPrevBtn: $("#calPrevBtn"),
+  calNextBtn: $("#calNextBtn"),
+  calTodayBtn: $("#calTodayBtn"),
+  dayList: $("#dayList"),
+  dayListTitle: $("#dayListTitle"),
+  eventForm: $("#eventForm"),
+  evTitle: $("#evTitle"),
+  evDate: $("#evDate"),
+  evStart: $("#evStart"),
+  evEnd: $("#evEnd"),
+  evReminder: $("#evReminder"),
+  eventError: $("#eventError"),
+  eventStatus: $("#eventStatus"),
+  pendingBox: $("#pendingBox"),
+  moneyPeriodLabel: $("#moneyPeriodLabel"),
+  moneyTotals: $("#moneyTotals"),
+  moneyBars: $("#moneyBars"),
+  moneyList: $("#moneyList"),
+  moneyForm: $("#moneyForm"),
+  moneyKind: $("#moneyKind"),
+  moneyAmount: $("#moneyAmount"),
+  moneyCategory: $("#moneyCategory"),
+  moneyNote: $("#moneyNote"),
+  moneyError: $("#moneyError"),
+  moneyStatus: $("#moneyStatus"),
 };
 
 const PROVIDER_META = {
@@ -88,6 +115,22 @@ let speakEnabled = true;
 let listening = false;
 let recognition = null;
 let speakingNow = false;
+
+// --- S05 planner state ---
+let plannerData = null; // last snapshot from core
+let calYear = null;
+let calMonth = null;
+let selectedDay = null; // 'YYYY-MM-DD'
+let moneyPeriod = "month";
+let lastAddedEventId = null;
+let lastAddedMoneyId = null;
+
+const MONTH_NAMES = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const CATEGORY_LABELS = {
+  food: "Еда", transport: "Транспорт", housing: "Жильё и счётчики", health: "Здоровье",
+  entertainment: "Развлечения", shopping: "Покупки", income_other: "Доход — прочее", other: "Прочее",
+};
 
 function setConn(on) {
   els.conn.textContent = on ? "Ядро подключено" : "Нет связи с ядром";
@@ -193,6 +236,268 @@ function renderVoiceProviders(vs) {
     "Слух: " + (earsActive ? (EARS_META[earsActive.id]?.title || earsActive.id) : "—") +
     " · Голос: " + (voiceActive ? (VOICE_META[voiceActive.id]?.title || voiceActive.id) : "—");
   updateSpeakUI();
+}
+
+// --- S05 planner helpers ----------------------------------------------------
+function pad2(n) { return String(n).padStart(2, "0"); }
+function isoDay(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+function fmtDay(dayStr) {
+  const p = dayStr.split("-");
+  return p.length === 3 ? (p[2] + "." + p[1] + "." + p[0]) : dayStr;
+}
+function fmtTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+function fmtDayRu(dayStr) {
+  const d = new Date(dayStr + "T00:00:00");
+  if (isNaN(d)) return dayStr;
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+}
+function fmtMoney(minor) {
+  const neg = minor < 0;
+  const abs = Math.abs(minor);
+  const rub = Math.floor(abs / 100);
+  const kop = abs % 100;
+  const rubStr = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return (neg ? "−" : "") + rubStr + (kop ? "," + pad2(kop) : "") + " ₽";
+}
+function eventDayKey(ev) {
+  if (ev.date_only) return ev.date_only;
+  const d = new Date(ev.start_at * 1000);
+  return isoDay(d);
+}
+function shiftMonth(y, m, delta) {
+  const d = new Date(y, m - 1 + delta, 1);
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+}
+function requestPlanner() {
+  if (!wsOpen()) return;
+  ws.send(JSON.stringify({ type: "planner", year: calYear, month: calMonth, period: moneyPeriod }));
+}
+
+function renderCalendar() {
+  if (!plannerData || calYear == null) return;
+  const monthInfo = plannerData.month || {};
+  const events = monthInfo.events || [];
+  const byDay = {};
+  events.forEach((ev) => {
+    const k = eventDayKey(ev);
+    (byDay[k] = byDay[k] || []).push(ev);
+  });
+  els.calMonthTitle.textContent = (MONTH_NAMES[calMonth - 1] || "") + " " + calYear;
+  const first = new Date(calYear, calMonth - 1, 1);
+  const lead = (first.getDay() + 6) % 7; // Monday-first offset
+  const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+  const prevDays = new Date(calYear, calMonth - 1, 0).getDate();
+  const todayStr = plannerData.today || isoDay(new Date());
+  els.calGrid.innerHTML = "";
+  const totalCells = Math.ceil((lead + daysInMonth) / 7) * 7;
+  for (let i = 0; i < totalCells; i++) {
+    const cellDate = new Date(calYear, calMonth - 1, 1 - lead + i);
+    const key = isoDay(cellDate);
+    const outside = cellDate.getMonth() !== calMonth - 1;
+    const dayEvents = byDay[key] || [];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cal-cell" +
+      (outside ? " is-outside" : "") +
+      (key === todayStr ? " is-today" : "") +
+      (key === selectedDay ? " is-selected" : "");
+    btn.setAttribute("role", "gridcell");
+    btn.dataset.day = key;
+    btn.setAttribute("aria-label", fmtDayRu(key) + (dayEvents.length ? ", дел: " + dayEvents.length : ""));
+    const dayNum = document.createElement("span");
+    dayNum.className = "cal-day";
+    dayNum.textContent = String(cellDate.getDate());
+    btn.appendChild(dayNum);
+    if (dayEvents.length) {
+      const cnt = document.createElement("span");
+      cnt.className = "cal-count";
+      cnt.textContent = "дел: " + dayEvents.length;
+      btn.appendChild(cnt);
+    }
+    btn.addEventListener("click", () => {
+      selectedDay = key;
+      if (cellDate.getFullYear() !== calYear || cellDate.getMonth() + 1 !== calMonth) {
+        calYear = cellDate.getFullYear();
+        calMonth = cellDate.getMonth() + 1;
+        requestPlanner();
+      } else {
+        renderCalendar();
+        renderDayList();
+      }
+    });
+    els.calGrid.appendChild(btn);
+  }
+}
+
+function renderDayList() {
+  if (!plannerData || !selectedDay) return;
+  const monthEvents = (plannerData.month && plannerData.month.events) || [];
+  const periodEvents = plannerData.events || [];
+  const pool = monthEvents.length >= periodEvents.length ? monthEvents : periodEvents;
+  const dayEvents = pool.filter((ev) => eventDayKey(ev) === selectedDay);
+  els.dayListTitle.textContent = "Дела: " + fmtDayRu(selectedDay);
+  els.dayList.innerHTML = "";
+  if (!dayEvents.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "В этот день дел нет.";
+    els.dayList.appendChild(p);
+    return;
+  }
+  dayEvents.forEach((ev) => {
+    const row = document.createElement("div");
+    row.className = "day-item";
+    const left = document.createElement("span");
+    const when = ev.date_only ? "Весь день" : (fmtTime(ev.start_at) + (ev.end_at ? "–" + fmtTime(ev.end_at) : ""));
+    left.textContent = when + " · " + ev.title;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "Отменить";
+    del.addEventListener("click", () => {
+      if (wsOpen()) ws.send(JSON.stringify({ type: "event-delete", id: ev.id }));
+    });
+    row.append(left, del);
+    els.dayList.appendChild(row);
+  });
+}
+
+const KIND_LABELS = { income: "Доход", expense: "Расход", plan: "План" };
+
+function renderMoney() {
+  if (!plannerData || !plannerData.money) return;
+  const totals = plannerData.money.totals || {};
+  const range = plannerData.period_range || {};
+  els.moneyPeriodLabel.textContent = range.from
+    ? "Период: " + fmtDay(range.from) + " — " + fmtDay(range.to || range.from)
+    : "";
+  els.moneyTotals.innerHTML = "";
+  [
+    ["Доход", totals.income || 0],
+    ["Расход", totals.expense || 0],
+    ["Остаток", totals.balance_minor || 0],
+    ["План", totals.plan || 0],
+  ].forEach(([label, value]) => {
+    const s = document.createElement("span");
+    s.className = "stat";
+    s.textContent = label + ": " + fmtMoney(value);
+    els.moneyTotals.appendChild(s);
+  });
+  // category bars (largest first, relative width)
+  const byCat = (totals.by_category || {}).expense || {};
+  const entries = Object.entries(byCat).sort((a, b) => b[1].total_minor - a[1].total_minor);
+  const max = entries.length ? entries[0][1].total_minor : 0;
+  els.moneyBars.innerHTML = "";
+  entries.slice(0, 6).forEach(([cat, info]) => {
+    const row = document.createElement("div");
+    row.className = "money-bar";
+    const name = document.createElement("span");
+    name.textContent = CATEGORY_LABELS[cat] || cat;
+    const track = document.createElement("span");
+    track.className = "bar-track";
+    const fill = document.createElement("span");
+    fill.className = "bar-fill";
+    fill.style.display = "block";
+    fill.style.width = (max ? Math.max(4, Math.round(info.total_minor / max * 100)) : 0) + "%";
+    track.appendChild(fill);
+    const val = document.createElement("span");
+    val.textContent = fmtMoney(info.total_minor);
+    row.append(name, track, val);
+    els.moneyBars.appendChild(row);
+  });
+  // records list
+  const records = plannerData.money.records || [];
+  els.moneyList.innerHTML = "";
+  if (!records.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Записей за период пока нет.";
+    els.moneyList.appendChild(p);
+    return;
+  }
+  records.forEach((rec) => {
+    const row = document.createElement("div");
+    row.className = "money-item";
+    const left = document.createElement("span");
+    const sign = rec.kind === "income" ? "+" : (rec.kind === "expense" ? "−" : "");
+    left.textContent = fmtDay(rec.occurred_on) + " · " + (KIND_LABELS[rec.kind] || rec.kind) +
+      " · " + (CATEGORY_LABELS[rec.category] || rec.category) +
+      (rec.note ? " · " + rec.note : "") + " · " + sign + fmtMoney(rec.amount_minor);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "Отменить";
+    del.addEventListener("click", () => {
+      if (wsOpen()) ws.send(JSON.stringify({ type: "money-delete", id: rec.id }));
+    });
+    row.append(left, del);
+    els.moneyList.appendChild(row);
+  });
+}
+
+function renderPending() {
+  const pendings = (plannerData && plannerData.pending) || [];
+  els.pendingBox.innerHTML = "";
+  els.pendingBox.hidden = !pendings.length;
+  pendings.forEach((p) => {
+    const card = document.createElement("div");
+    card.className = "card pending-card";
+    const h = document.createElement("p");
+    const when = p.date_only ? fmtDayRu(p.date_only) :
+      (fmtDayRu(eventDayKey(p)) + ", " + fmtTime(p.start_at) + (p.end_at ? "–" + fmtTime(p.end_at) : ""));
+    h.textContent = "Записать: «" + p.title + "» — " + when + "?";
+    card.appendChild(h);
+    if (p.conflicts && p.conflicts.length) {
+      const c = document.createElement("p");
+      c.className = "muted";
+      c.textContent = "Пересекается с: " + p.conflicts.map((ev) =>
+        "«" + ev.title + "» (" + fmtTime(ev.start_at) + (ev.end_at ? "–" + fmtTime(ev.end_at) : "") + ")").join(", ") + ".";
+      card.appendChild(c);
+    }
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const yes = document.createElement("button");
+    yes.type = "button";
+    yes.className = "btn btn-primary btn-sm";
+    yes.textContent = "Да, записать";
+    yes.addEventListener("click", () => {
+      if (wsOpen()) ws.send(JSON.stringify({ type: "event-confirm", id: p.id }));
+    });
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "btn btn-ghost btn-sm";
+    no.textContent = "Нет";
+    no.addEventListener("click", () => {
+      if (wsOpen()) ws.send(JSON.stringify({ type: "event-cancel", id: p.id }));
+    });
+    actions.append(yes, no);
+    card.appendChild(actions);
+    els.pendingBox.appendChild(card);
+  });
+}
+
+function renderPlanner(data) {
+  if (!data) return;
+  plannerData = data;
+  const today = data.today || isoDay(new Date());
+  if (calYear == null) {
+    const t = new Date(today + "T00:00:00");
+    calYear = isNaN(t) ? new Date().getFullYear() : t.getFullYear();
+    calMonth = isNaN(t) ? new Date().getMonth() + 1 : t.getMonth() + 1;
+    selectedDay = today;
+  }
+  if (data.month && data.month.year) {
+    calYear = data.month.year;
+    calMonth = data.month.month;
+  }
+  renderCalendar();
+  renderDayList();
+  renderMoney();
+  renderPending();
 }
 
 function scrollChat() {
@@ -489,6 +794,84 @@ els.probeBtn.addEventListener("click", () => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "probe" }));
 });
 
+// --- S05 planner handlers ---
+function localToEpoch(dayStr, timeStr) {
+  const d = new Date(dayStr + "T" + (timeStr || "00:00") + ":00");
+  return isNaN(d) ? null : d.getTime() / 1000;
+}
+
+els.calPrevBtn.addEventListener("click", () => {
+  const s = shiftMonth(calYear, calMonth, -1);
+  calYear = s.year; calMonth = s.month;
+  requestPlanner();
+});
+els.calNextBtn.addEventListener("click", () => {
+  const s = shiftMonth(calYear, calMonth, 1);
+  calYear = s.year; calMonth = s.month;
+  requestPlanner();
+});
+els.calTodayBtn.addEventListener("click", () => {
+  const t = new Date();
+  calYear = t.getFullYear(); calMonth = t.getMonth() + 1;
+  selectedDay = isoDay(t);
+  requestPlanner();
+});
+
+document.querySelectorAll("[data-period]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    moneyPeriod = btn.dataset.period;
+    document.querySelectorAll("[data-period]").forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle("is-active", on);
+      b.classList.toggle("btn-primary", on);
+      b.classList.toggle("btn-ghost", !on);
+    });
+    requestPlanner();
+  });
+});
+
+els.eventForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  els.eventError.hidden = true;
+  const title = els.evTitle.value.trim();
+  const day = els.evDate.value || selectedDay || isoDay(new Date());
+  const startStr = els.evStart.value || "10:00";
+  const endStr = els.evEnd.value || "";
+  const start = localToEpoch(day, startStr);
+  const end = endStr ? localToEpoch(day, endStr) : null;
+  if (!title) { els.eventError.textContent = "Укажите название события."; els.eventError.hidden = false; return; }
+  if (start == null) { els.eventError.textContent = "Укажите день и время начала."; els.eventError.hidden = false; return; }
+  if (end != null && end <= start) { els.eventError.textContent = "Окончание должно быть позже начала (или оставьте пустым)."; els.eventError.hidden = false; return; }
+  const ev = {
+    title,
+    start_at: start,
+    end_at: end,
+    date_only: endStr ? null : day,
+    reminder_min: Math.max(0, parseInt(els.evReminder.value || "15", 10) || 0),
+    source: "manual",
+  };
+  if (!wsOpen()) { els.eventStatus.textContent = "Нет связи с ядром."; return; }
+  ws.send(JSON.stringify({ type: "event-add", event: ev }));
+  els.eventStatus.textContent = "Отправлено ядру…";
+});
+
+els.moneyForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  els.moneyError.hidden = true;
+  const amount = els.moneyAmount.value.trim();
+  if (!amount) { els.moneyError.textContent = "Укажите сумму."; els.moneyError.hidden = false; return; }
+  const rec = {
+    kind: els.moneyKind.value,
+    amount,
+    category: els.moneyCategory.value,
+    note: els.moneyNote.value.trim(),
+    occurred_on: selectedDay || isoDay(new Date()),
+  };
+  if (!wsOpen()) { els.moneyStatus.textContent = "Нет связи с ядром."; return; }
+  ws.send(JSON.stringify({ type: "money-add", record: rec }));
+  els.moneyStatus.textContent = "Отправлено ядру…";
+});
+
 byokEl("cfgByokPreset").addEventListener("change", (e) => {
   applyByokPreset(e.target.value);
 });
@@ -522,6 +905,12 @@ function handleServerMessage(data) {
     case "hello":
       els.messages.innerHTML = "";
       (data.history || []).forEach(addMessage);
+      // Planner first: a failure in voice/provider rendering must not
+      // leave the calendar empty (hello is one message).
+      if (data.planner) {
+        renderPlanner(data.planner);
+        if (!els.evDate.value) els.evDate.value = data.planner.today || isoDay(new Date());
+      }
       renderProviders(data.providers || []);
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
@@ -545,6 +934,29 @@ function handleServerMessage(data) {
     case "voice":
       renderVoiceProviders(data.voice);
       break;
+    case "planner":
+      renderPlanner(data);
+      els.eventStatus.textContent = "";
+      els.moneyStatus.textContent = "";
+      break;
+    case "planner-pending":
+      if (plannerData) {
+        plannerData.pending = plannerData.pending || [];
+        if (data.pending) plannerData.pending.push(data.pending);
+        renderPending();
+      }
+      els.eventStatus.textContent = "Событие пересекается с существующим — нужно подтверждение ниже.";
+      break;
+    case "event-ok":
+      if (data.pending) {
+        if (plannerData) {
+          plannerData.pending = plannerData.pending || [];
+          plannerData.pending.push(data.pending);
+          renderPending();
+        }
+        els.eventStatus.textContent = "Нужно подтверждение: нажмите «Да, записать» или «Нет».";
+      }
+      break;
     case "byok-probe": {
       const st = byokEl("byokProbeStatus");
       if (data.ok) {
@@ -564,6 +976,10 @@ function handleServerMessage(data) {
     case "error":
       setWidgetState("error");
       addError(data.text);
+      els.eventError.textContent = data.text || "";
+      els.eventError.hidden = !data.text;
+      els.moneyError.textContent = data.text || "";
+      els.moneyError.hidden = !data.text;
       break;
     case "state":
       setWidgetState(data.state);
@@ -604,9 +1020,12 @@ function connect() {
   } catch (_) {}
   setConn(false);
   const hashView = (location.hash || "").replace("#", "");
-  if (["chat", "brain", "voice"].includes(hashView)) {
-    showView(hashView, hashView === "brain" ? "Мозг" : hashView === "voice" ? "Голос и слух" : "Диалог");
+  if (["chat", "brain", "voice", "planner"].includes(hashView)) {
+    const titles = { brain: "Мозг", voice: "Голос и слух", planner: "Календарь и деньги" };
+    showView(hashView, titles[hashView] || "Диалог");
   }
+  els.evDate.value = isoDay(new Date());
+  selectedDay = isoDay(new Date());
   connect();
 })();
 

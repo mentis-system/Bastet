@@ -38,3 +38,18 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   presets, probe-no-key honest failure (real HTTP 401 from operator),
   gemini preset select round-trip. Bug caught by smoke: ProviderStatus
   built without required state field crashed hello (WS closed silently).
+- S05 Calendar + Money (F04) · 2026-12-09 · partial ·
+  state.py: events/money_records tables (SQLite mirrors schema.sql),
+  add/list/overlapping/delete events, add/list/delete money, period totals
+  with by-category sums. server.py: planner_snapshot (month grid + period
+  range day/week/month/year), event-add with overlap detection ->
+  pending queue (confirm/cancel), event-delete, money-add (amount text ->
+  kopecks, category allowlist), money-delete; WS planner/planner-pending/
+  event-ok broadcast; hello carries planner. UI #planner: Monday-first
+  month grid with per-day counts, day list with undo, new-event form,
+  pending confirm card, money totals/balance, category bars, period
+  tabs, money form. Smoke PASS incl. conflict->pending->confirm,
+  totals/balance, undo, bad-amount error. Screenshot shot-planner.png:
+  Dec 2026 grid, 2 events on the 10th, income 1 000 ₽ over the month.
+  Missing: voice add by phrase (needs brain parsing, stage backend),
+  recurrence, budgets as plans beyond 'plan' kind.

@@ -16,6 +16,9 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
+import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from websockets.asyncio.server import serve
@@ -40,6 +43,9 @@ class Core:
         self.brains = self._build_brains()
         self.active_id = self.state.get_setting("active_brain", "echo") or "echo"
         self._build_voice()
+        # S05: unconfirmed calendar events (voice/manual risky actions queue
+        # here until the owner says yes; see F04 in recon).
+        self.pending_events: dict[str, dict] = {}
 
     def _build_voice(self) -> None:
         cfg = self.state.get_json_setting("voice_config", {})
@@ -133,6 +139,151 @@ class Core:
         self.state.set_setting("active_brain", provider_id)
         return {"ok": True, "providers": self.provider_statuses()}
 
+    # --- S05 calendar + money ----------------------------------------------
+    @staticmethod
+    def _month_bounds(year: int, month: int) -> tuple[datetime, datetime, date, date]:
+        first = datetime(year, month, 1)
+        nxt = datetime(year + (month == 12), 1 if month == 12 else month + 1, 1)
+        return first, nxt, first.date(), (nxt - timedelta(days=1)).date()
+
+    @staticmethod
+    def _parse_dt(value) -> float | None:
+        """Accept ISO datetime, epoch seconds, or None; return epoch (local)."""
+        if value is None or value == "":
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        s = str(value).strip()
+        try:
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _parse_day(value, fallback: date) -> date:
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            try:
+                return date.fromisoformat(value)
+            except ValueError:
+                pass
+        return fallback
+
+    def planner_snapshot(self, year: int | None = None, month: int | None = None,
+                         period: str = "month") -> dict:
+        today = date.today()
+        year = year or today.year
+        month = month or today.month
+        if not (1 <= month <= 12):
+            month = today.month
+        if period == "day":
+            d0 = d1 = today
+            start_dt = datetime(today.year, today.month, today.day)
+            end_dt = start_dt + timedelta(days=1)
+        elif period == "week":
+            d0 = today - timedelta(days=today.weekday())
+            d1 = d0 + timedelta(days=6)
+            start_dt = datetime(d0.year, d0.month, d0.day)
+            end_dt = start_dt + timedelta(days=7)
+        elif period == "year":
+            d0, d1 = date(year, 1, 1), date(year, 12, 31)
+            start_dt = datetime(year, 1, 1)
+            end_dt = datetime(year + 1, 1, 1)
+        else:  # month (default)
+            start_dt, end_dt, d0, d1 = self._month_bounds(year, month)
+        events = self.state.list_events(start_dt.timestamp(), end_dt.timestamp())
+        # month grid always shows the calendar month of the requested year/month
+        m_start, m_end, _md0, _md1 = self._month_bounds(year, month)
+        month_events = self.state.list_events(m_start.timestamp(), m_end.timestamp())
+        records = self.state.list_money(d0.isoformat(), d1.isoformat())
+        totals = self.state.money_totals(d0.isoformat(), d1.isoformat())
+        return {
+            "month": {"year": year, "month": month, "events": month_events},
+            "period": period,
+            "period_range": {"from": d0.isoformat(), "to": d1.isoformat()},
+            "events": events,
+            "money": {"records": records, "totals": totals},
+            "pending": list(self.pending_events.values()),
+            "today": today.isoformat(),
+        }
+
+    def add_event_request(self, data: dict) -> dict:
+        """Validate an event; queue it instead of saving when it overlaps
+        (or when explicitly unconfirmed). Returns {ok, pending|event, ...}."""
+        title = str(data.get("title", "")).strip()
+        if not title:
+            return {"ok": False, "error": "Не указано название события"}
+        start = self._parse_dt(data.get("start_at") or data.get("start"))
+        if start is None:
+            return {"ok": False, "error": "Не указана дата и время начала"}
+        end = self._parse_dt(data.get("end_at") or data.get("end"))
+        date_only = data.get("date_only") or None
+        if date_only:
+            date_only = self._parse_day(str(date_only), date.today()).isoformat()
+        if end is not None and end <= start and not date_only:
+            return {"ok": False, "error": "Конец события не позже начала"}
+        try:
+            reminder_min = int(data.get("reminder_min", 15))
+        except (TypeError, ValueError):
+            reminder_min = 15
+        reminder_min = max(0, min(reminder_min, 7 * 24 * 60))
+        source = data.get("source") if data.get("source") in ("manual", "voice") else "manual"
+        ev = {"title": title, "start_at": start, "end_at": end,
+              "date_only": date_only, "reminder_min": reminder_min, "source": source}
+        conflicts = (self.state.overlapping_events(start, end)
+                     if end is not None and not date_only else [])
+        needs_confirm = bool(data.get("needs_confirm")) or bool(conflicts)
+        if needs_confirm:
+            pid = f"p{int(time.time() * 1000)}"
+            pending = dict(ev, id=pid, conflicts=conflicts)
+            self.pending_events[pid] = pending
+            return {"ok": True, "pending": pending, "conflicts": conflicts}
+        saved = self.state.add_event(**ev)
+        return {"ok": True, "event": saved}
+
+    def confirm_event(self, pending_id: str) -> dict:
+        pending = self.pending_events.pop(pending_id, None)
+        if pending is None:
+            return {"ok": False, "error": "Заявка не найдена (уже подтверждена или отменена)"}
+        ev = {k: pending[k] for k in
+              ("title", "start_at", "end_at", "date_only", "reminder_min", "source")}
+        saved = self.state.add_event(**ev)
+        return {"ok": True, "event": saved}
+
+    def cancel_pending_event(self, pending_id: str) -> bool:
+        return self.pending_events.pop(pending_id, None) is not None
+
+    MONEY_CATEGORIES = (
+        "food", "transport", "housing", "health", "entertainment",
+        "shopping", "income_other", "other",
+    )
+
+    def add_money_request(self, data: dict) -> dict:
+        kind = data.get("kind")
+        if kind not in ("income", "expense", "plan"):
+            return {"ok": False, "error": "Вид записи — доход, расход или план"}
+        text = str(data.get("amount", "")).replace("\u00a0", " ").replace(",", ".")
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*", text or "")
+        if not m:
+            raw_minor = data.get("amount_minor")
+            if not isinstance(raw_minor, (int, float)) or float(raw_minor) <= 0:
+                return {"ok": False, "error": "Укажите сумму, например 250 или 250.50"}
+            amount_minor = int(raw_minor)
+        else:
+            amount_minor = int(round(float(m.group(1)) * 100))
+        if amount_minor <= 0:
+            return {"ok": False, "error": "Сумма должна быть больше нуля"}
+        category = str(data.get("category") or "other").strip().lower()
+        if category not in self.MONEY_CATEGORIES:
+            category = "other"
+        currency = str(data.get("currency") or "RUB").strip().upper()[:3] or "RUB"
+        occurred = self._parse_day(str(data.get("occurred_on") or ""), date.today())
+        note = str(data.get("note") or "").strip() or None
+        if note and len(note) > 200:
+            note = note[:200]
+        rec = self.state.add_money(kind, amount_minor, currency, category,
+                                   note, occurred.isoformat())
+        return {"ok": True, "record": rec}
+
     async def broadcast(self, payload: dict) -> None:
         if not self.clients:
             return
@@ -176,6 +327,7 @@ class Core:
                 "providers": self.provider_statuses(),
                 "brain_presets": BYOK_PRESETS,
                 "voice": self.voice_statuses(),
+                "planner": self.planner_snapshot(),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -230,6 +382,72 @@ class Core:
                 elif kind == "clear":
                     self.state.clear_history()
                     await ws.send(json.dumps({"type": "cleared"}, ensure_ascii=False))
+                elif kind == "planner":
+                    snap = await asyncio.to_thread(
+                        self.planner_snapshot,
+                        data.get("year"), data.get("month"), data.get("period", "month"))
+                    await ws.send(json.dumps({"type": "planner", **snap},
+                                             ensure_ascii=False))
+                elif kind == "event-add":
+                    res = await asyncio.to_thread(self.add_event_request,
+                                                  data.get("event") or {})
+                    if res.get("pending"):
+                        await self.broadcast({"type": "planner-pending",
+                                              "pending": res["pending"]})
+                        await ws.send(json.dumps({"type": "event-ok", **res},
+                                                 ensure_ascii=False))
+                    elif res.get("ok"):
+                        snap = await asyncio.to_thread(self.planner_snapshot)
+                        await self.broadcast({"type": "planner", **snap})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка события")},
+                                                 ensure_ascii=False))
+                elif kind == "event-confirm":
+                    res = await asyncio.to_thread(self.confirm_event,
+                                                  data.get("id", ""))
+                    if res.get("ok"):
+                        snap = await asyncio.to_thread(self.planner_snapshot)
+                        await self.broadcast({"type": "planner", **snap})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка подтверждения")},
+                                                 ensure_ascii=False))
+                elif kind == "event-cancel":
+                    ok = self.cancel_pending_event(data.get("id", ""))
+                    snap = await asyncio.to_thread(self.planner_snapshot)
+                    await self.broadcast({"type": "planner", **snap})
+                    if not ok:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": "Заявка не найдена"}, ensure_ascii=False))
+                elif kind == "event-delete":
+                    removed = await asyncio.to_thread(self.state.delete_event,
+                                                      data.get("id", ""))
+                    if removed:
+                        snap = await asyncio.to_thread(self.planner_snapshot)
+                        await self.broadcast({"type": "planner", **snap})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": "Событие не найдено"}, ensure_ascii=False))
+                elif kind == "money-add":
+                    res = await asyncio.to_thread(self.add_money_request,
+                                                  data.get("record") or {})
+                    if res.get("ok"):
+                        snap = await asyncio.to_thread(self.planner_snapshot)
+                        await self.broadcast({"type": "planner", **snap})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка записи денег")},
+                                                 ensure_ascii=False))
+                elif kind == "money-delete":
+                    removed = await asyncio.to_thread(self.state.delete_money,
+                                                      data.get("id", ""))
+                    if removed:
+                        snap = await asyncio.to_thread(self.planner_snapshot)
+                        await self.broadcast({"type": "planner", **snap})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": "Запись не найдена"}, ensure_ascii=False))
         except Exception:
             pass
         finally:
