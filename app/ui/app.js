@@ -81,6 +81,8 @@ let selectedProviderForConfig = null;
 let providers = [];
 let byokPresets = null; // catalog from core hello (id -> preset)
 let byokPresetId = "custom";
+let byokSavedUrl = "";
+let byokSavedModel = "";
 let voiceState = null; // {ears:[], voices:[], active_ears, active_voice}
 let speakEnabled = true;
 let listening = false;
@@ -221,6 +223,11 @@ function addError(text) {
 
 function renderProviders(list) {
   providers = list || [];
+  const byokSaved = providers.find((p) => p.id === "byok");
+  if (byokSaved) {
+    byokSavedUrl = byokSaved.url || "";
+    byokSavedModel = (byokSaved.models && byokSaved.models[0]) || "";
+  }
   const active = providers.find((p) => p.active);
   let badge = active ? (PROVIDER_META[active.id]?.title || active.id) : "—";
   if (active && active.id === "byok" && active.preset_label) badge = active.preset_label;
@@ -269,17 +276,23 @@ function applyByokPreset(presetId, opts) {
   const sel = byokEl("cfgByokPreset");
   if (sel) sel.value = byokPresetId;
   const preset = (byokPresets || {})[byokPresetId] || {};
-  // On change: prefill address/model. On open: keep what the user typed/saved.
-  if (!opts.keepUrl && !opts.keepModel) {
-    byokEl("cfgByokUrl").value = preset.base_url || "";
-    if (preset.model) byokEl("cfgByokModel").value = preset.model;
-  } else if (!opts.keepModel && preset.model) {
-    byokEl("cfgByokModel").value = preset.model;
+  const urlEl = byokEl("cfgByokUrl");
+  const modelEl = byokEl("cfgByokModel");
+  if (opts.keepUrl && opts.keepModel) {
+    // initial load: don't overwrite anything before the card is opened
+  } else if (opts.keepModel) {
+    // opening the card: fill empty fields from saved values / preset defaults
+    if (!urlEl.value) urlEl.value = byokSavedUrl || preset.base_url || "";
+    if (!modelEl.value) modelEl.value = byokSavedModel || preset.model || "";
+  } else {
+    // operator changed in the select: prefill from the preset (Cline-style)
+    urlEl.value = preset.base_url || "";
+    modelEl.value = preset.model || "";
   }
   byokEl("byokPresetHint").textContent = preset.key_hint || "";
   byokEl("byokKeyHint").textContent = preset.needs_key === false
     ? "Ключ не нужен: локальный рантайм отвечает без ключа. Он хранится только на этом устройстве."
-    : "Где взять ключ: " + (preset.key_hint || "") + " Ключ хранится только на этом устройстве и уходит напрямую оператору.";
+    : "Ключ хранится только на этом устройстве и уходит напрямую оператору. Мы его не видим и не отправляем на свои серверы.";
   byokEl("byokProbeStatus").textContent = "";
   const dl = byokEl("byokModelList");
   dl.innerHTML = "";

@@ -73,6 +73,7 @@ class Core:
                 "active": pid == self.active_id,
                 "preset": st.preset, "preset_label": st.preset_label,
                 "key_set": st.key_set,
+                "url": getattr(brain, "base_url", ""),
             })
         return out
 
