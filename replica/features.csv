@@ -37,3 +37,9 @@ Multi-device one assistant LAN offline mode,devices,could,yes,no,own sync not or
 Original servers accounts balance and domains,independence,skip,yes,skip,proprietary infrastructure not cloned
 Original characters voices images and texts,independence,skip,yes,skip,assets are theirs; we generate our own
 Original user network and partner marketplace,independence,skip,yes,skip,network effect is not rebuildable as dependency
+GitHub-account sign-in and private repo memory sync,sync,must,no,no,replace original site account; customer GitHub only
+Works with no server at all (offline core),architecture,must,no,no,server is optional module not a center dependency
+Phone/tablet profile cloud-brain only,profiles,must,no,no,battery friendly; sync via git memory
+PC profile local brain plus cloud fallback,profiles,must,no,no,Ollama/llama.cpp/LM Studio/vLLM class local runtimes
+Optional own 24/7 server module on customer machine,profiles,could,no,no,replace original server product with our open module
+Modular brain/ears/voice providers per device,architecture,must,no,no,swappable modules; shared core and data schema
