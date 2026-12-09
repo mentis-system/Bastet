@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bastet — студия</title>
+<link rel="stylesheet" href="/design/tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" aria-label="Разделы студии">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Bastet</span>
+    </div>
+    <nav class="nav" id="nav">
+      <button type="button" class="nav-item is-active" data-view="chat">Диалог</button>
+      <button type="button" class="nav-item" data-view="brain">Мозг</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S04 · Возможности">Возможности</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S05 · Голос и персонаж">Голос и персонаж</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S07/S08 · Задачи">Задачи</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S10 · Календарь и деньги">Календарь и деньги</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S11 · Память">Память</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S12 · Напоминания">Напоминания</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S13 · Близкие">Близкие</button>
+      <button type="button" class="nav-item" data-view="stub" data-stub="S20 · Устройства">Устройства</button>
+    </nav>
+    <div class="sidebar-foot">
+      <p class="conn" id="connStatus" role="status">Нет связи с ядром</p>
+      <button type="button" class="btn btn-ghost btn-sm" id="themeToggle">Светлая тема</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 class="topbar-title" id="viewTitle">Диалог</h1>
+      <span class="badge" id="activeBrainBadge">мозг: демо</span>
+    </header>
+
+    <!-- S01 widget + S02 chat (vertical slice) -->
+    <section class="view is-visible" id="view-chat" aria-label="Диалог с помощником">
+      <div class="chat-layout">
+        <div class="widget card">
+          <div class="orb orb-idle" id="orb" aria-hidden="true"><span class="orb-core"></span></div>
+          <p class="widget-state" id="widgetState" role="status">Готово к разговору</p>
+          <p class="widget-hint">Текстовый режим среза: голос (Vosk/Piper) — следующий шаг.</p>
+          <button type="button" class="btn btn-ghost btn-sm" id="clearBtn">Очистить диалог</button>
+        </div>
+        <div class="chat card">
+          <div class="messages" id="messages" aria-live="polite" aria-label="Сообщения диалога"></div>
+          <form class="composer" id="composer">
+            <label class="visually-hidden" for="composerInput">Ваше сообщение</label>
+            <input id="composerInput" type="text" autocomplete="off"
+                   placeholder="Напишите помощнику…" maxlength="2000">
+            <button type="submit" class="btn btn-primary" id="sendBtn">Отправить</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- S03 brain setup (three tiers) -->
+    <section class="view" id="view-brain" aria-label="Настройка мозга">
+      <p class="view-lead">Выберите источник интеллекта. Подписка «из коробки» — сервис ведём мы;
+      свой ключ и локальный ИИ — ставите вы сами, мы только подключаемся к готовому.</p>
+      <div class="provider-grid" id="providerGrid">
+        <p class="muted">Загрузка источников…</p>
+      </div>
+      <div class="card config-card" id="configCard" hidden>
+        <h2 class="card-title" id="configTitle">Настройки источника</h2>
+        <form id="configForm">
+          <div class="field" data-cfg="subscription">
+            <label for="cfgSubIdx">Адрес вендорского сервиса</label>
+            <input id="cfgSubIdx" type="text" placeholder="https://…">
+            <label for="cfgSubKey">Ключ подписки</label>
+            <input id="cfgSubKey" type="password" placeholder="ключ из личного кабинета">
+          </div>
+          <div class="field" data-cfg="byok" hidden>
+            <label for="cfgByokUrl">Адрес вашего облака</label>
+            <input id="cfgByokUrl" type="text" placeholder="https://api…/v1">
+            <label for="cfgByokKey">Ваш API-ключ</label>
+            <input id="cfgByokKey" type="password" placeholder="sk-…">
+            <label for="cfgByokModel">Модель</label>
+            <input id="cfgByokModel" type="text" placeholder="название модели">
+          </div>
+          <div class="field" data-cfg="local" hidden>
+            <label for="cfgLocalUrl">Адрес локального рантайма</label>
+            <input id="cfgLocalUrl" type="text" placeholder="http://127.0.0.1:11434">
+            <p class="muted">Рантайм ставите вы сами (Ollama, LM Studio, llama.cpp и др.). Мы находим его и честно говорим, отвечает он или нет.</p>
+          </div>
+          <div class="field" data-cfg="echo" hidden>
+            <p class="muted">Демо-мозг: отвечает шаблоном, чтобы проверить диалог. Настоящий интеллект — подписка, свой ключ или локальный ИИ.</p>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Сохранить и выбрать</button>
+            <button type="button" class="btn btn-ghost" id="probeBtn">Проверить ещё раз</button>
+          </div>
+          <p class="form-error" id="configError" role="alert" hidden></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- Stub view for not-yet-built screens (shell routing, build Step 1) -->
+    <section class="view" id="view-stub" aria-label="Раздел в разработке">
+      <div class="card empty-card">
+        <h2 class="card-title" id="stubTitle">Раздел</h2>
+        <p class="muted">Экран ещё строится — в маршруте студии он уже есть и появится по архитектуре (порядок: календарь и деньги, память, напоминания, задачи, затем синхронизация).</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- S01 floating widget entry -->
+<button type="button" class="fab" id="fab" aria-label="Открыть диалог с помощником">
+  <span class="fab-orb" aria-hidden="true"></span>
+</button>
+
+<script src="app.js"></script>
+</body>
+</html>
+

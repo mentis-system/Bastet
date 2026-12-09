@@ -1,0 +1,4 @@
+# Bastet core dependencies (Python 3.14, venv in .venv/)
+# pywebview desktop shell + Vosk/Piper voice loop arrive with the next
+# build steps; the slice runs on websockets only.
+websockets>=15
