@@ -1,8 +1,14 @@
 .venv/
+.venv312/
+.tools/
 __pycache__/
 app/state/
 app/smoke-out.txt
 app/smoke-err.txt
 
 app/srv-*.txt
+
+node_modules/
+test-results/
+playwright-report/
 app/smoke-*.txt

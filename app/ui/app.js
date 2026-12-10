@@ -452,6 +452,11 @@ function renderDayList() {
 }
 
 const KIND_LABELS = { income: "Доход", expense: "Расход", plan: "План" };
+
+
+function renderMoney() {
+  if (!plannerData || !plannerData.money) return;
+  const totals = plannerData.money.totals || {};
   const activeCurrency = plannerData.currency || moneyCurrencyFilter || "ALL";
   const currencies = plannerData.currencies || totals.currencies || [];
   if (els.moneyCurrencyFilter) {
@@ -463,8 +468,7 @@ const KIND_LABELS = { income: "Доход", expense: "Расход", plan: "Пл
       b.className = "btn btn-sm " + (on ? "btn-primary" : "btn-ghost");
       b.textContent = cur === "ALL" ? "Все валюты" : cur;
       b.dataset.currency = cur;
-      b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.setAttribute("aria-pressed", on ? "true" : "false");
       b.addEventListener("click", () => {
         moneyCurrencyFilter = cur;
         if (cur !== "ALL") {
@@ -481,11 +485,6 @@ const KIND_LABELS = { income: "Доход", expense: "Расход", plan: "Пл
       ? "Суммы разных валют не складываются: счётчики сверху — каждая валюта отдельно. Выберите одну валюту, чтобы увидеть общий остаток по ней."
       : "";
   }
-
-
-function renderMoney() {
-  if (!plannerData || !plannerData.money) return;
-  const totals = plannerData.money.totals || {};
   const range = plannerData.period_range || {};
   els.moneyPeriodLabel.textContent = range.from
     ? "Период: " + fmtDay(range.from) + " — " + fmtDay(range.to || range.from)
@@ -536,7 +535,6 @@ function renderMoney() {
     const val = document.createElement("span");
     val.textContent = fmtMoney(info.total_minor, activeCurrency === "ALL" ? moneyDefaultCurrency : activeCurrency);
     row.append(name, track, val);
-    els.moneyBars.appendChild(row);
     els.moneyBars.appendChild(row);
   });
   // records list
@@ -798,13 +796,23 @@ els.nav.addEventListener("click", (e) => {
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b === btn));
   } else {
     showView(btn.dataset.view, btn.textContent.trim());
+    document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b === btn));
   }
 });
 
 els.fab.addEventListener("click", () => {
-  showView("chat", "Диалог");
+  showView("chat", "Диалог с Бастет");
   els.composerInput.focus();
 });
+
+const firstStepsBtn = $("#firstStepsBtn");
+if (firstStepsBtn) {
+  firstStepsBtn.addEventListener("click", () => {
+    els.stubTitle.textContent = "Первые шаги";
+    showView("stub", "Первые шаги");
+    document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("is-active"));
+  });
+}
 
 els.composer.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1105,7 +1113,7 @@ function handleServerMessage(data) {
       updateSpeakUI();
       setWidgetState(data.state || "idle");
       if (!(data.history || []).length) {
-        addMessage({ role: "assistant", text: "Здравствуйте! Напишите сообщение или нажмите микрофон и скажите фразу — отвечу от имени выбранного мозга. Источник можно сменить в разделе «Мозг», голос — в «Голос и слух»." });
+        addMessage({ role: "assistant", text: "Здравствуйте! Напишите сообщение или нажмите микрофон и скажите фразу — отвечу от имени выбранного мозга. Источник можно сменить в разделе «Мозг», голос и слух — в «Настройки» → «Слух» и «Голос»." });
       }
       break;
     case "user":
@@ -1208,9 +1216,9 @@ function connect() {
   } catch (_) {}
   setConn(false);
   const hashView = (location.hash || "").replace("#", "");
-  if (["chat", "brain", "voice", "planner"].includes(hashView)) {
-    const titles = { brain: "Мозг", voice: "Голос и слух", planner: "Календарь и деньги" };
-    showView(hashView, titles[hashView] || "Диалог");
+  if (["chat", "brain", "voice", "planner", "finance-personal"].includes(hashView)) {
+    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные" };
+    showView(hashView, titles[hashView] || "Диалог с Бастет");
   }
   els.evDate.value = isoDay(new Date());
   selectedDay = isoDay(new Date());

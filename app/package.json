@@ -1,0 +1,14 @@
+{
+  "name": "bastet-ui-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "UI e2e tests for Bastet (Playwright). Test-only tooling; the app itself is vanilla HTML/CSS/JS served by core/server.py.",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.1",
+    "@playwright/test": "^1.49.0"
+  }
+}
