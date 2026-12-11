@@ -54,6 +54,18 @@ MEMORY_SOURCE_LABELS = {"voice": "голосом", "chat": "из чата",
 SOUL_SETTING, CONSTITUTION_SETTING = "soul_text", "constitution_text"
 MEMORY_TEXT_MAX = 1000
 
+# Reminders (S09/F03): напоминание, будильник и таймер живут в одной
+# таблице. repeat=none — один раз; daily/weekly — переносятся на следующее
+# срабатывание после того, как сработали.
+REMINDER_KINDS = ("reminder", "alarm", "timer")
+REMINDER_REPEATS = ("none", "daily", "weekly")
+REMINDER_KIND_LABELS = {"reminder": "Напоминание", "alarm": "Будильник",
+                        "timer": "Таймер"}
+REMINDER_REPEAT_LABELS = {"none": "один раз", "daily": "каждый день",
+                          "weekly": "каждую неделю"}
+REMINDER_TEXT_MAX = 500
+REMINDER_TICK_SECONDS = 1.0
+
 
 class Core:
     def __init__(self) -> None:
@@ -364,11 +376,158 @@ class Core:
             )
         return {"ok": True, **self._memory_snapshot()}
 
+    # --- reminders (S09/F03) ------------------------------------------------
+    def _reminder_snapshot(self) -> dict:
+        items = self.state.list_reminders()
+        upcoming = [r for r in items if r["active"]]
+        fired = [r for r in items if not r["active"]]
+        fired.sort(key=lambda r: r["fired_at"] or 0, reverse=True)
+        return {
+            "reminders": upcoming,
+            "fired": fired[:20],
+            "counts": {
+                "upcoming": len(upcoming),
+                "fired": len(fired),
+                "total": len(items),
+                "now": time.time(),
+            },
+        }
+
+    def add_reminder_request(self, data: dict, default_source: str = "manual") -> dict:
+        text = str(data.get("text", "")).strip()
+        if not text:
+            return {"ok": False, "error": "Пустое напоминание — напишите, что напомнить"}
+        if len(text) > REMINDER_TEXT_MAX:
+            return {"ok": False,
+                    "error": f"Текст длиннее {REMINDER_TEXT_MAX} символов"}
+        kind = str(data.get("kind") or "reminder").strip().lower()
+        if kind not in REMINDER_KINDS:
+            kind = "reminder"
+        repeat = str(data.get("repeat") or "none").strip().lower()
+        if repeat not in REMINDER_REPEATS:
+            repeat = "none"
+        source = data.get("source") if data.get("source") in (
+            "voice", "chat", "manual") else default_source
+        try:
+            fire_at = float(data.get("fire_at"))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Не понял время срабатывания"}
+        if fire_at <= 0:
+            return {"ok": False, "error": "Не понял время срабатывания"}
+        reminder = self.state.add_reminder(text, kind, fire_at, repeat, source)
+        return {"ok": True, "reminder": reminder, **self._reminder_snapshot()}
+
+    def delete_reminder_request(self, reminder_id: str) -> dict:
+        if not self.state.delete_reminder(reminder_id or ""):
+            return {"ok": False, "error": "Напоминание не найдено"}
+        return {"ok": True, **self._reminder_snapshot()}
+
+    async def reminder_loop(self) -> None:
+        """Fires due reminders once a second and tells every client."""
+        while True:
+            try:
+                await asyncio.sleep(REMINDER_TICK_SECONDS)
+                now = time.time()
+                due = await asyncio.to_thread(self.state.due_reminders, now)
+                for rem in due:
+                    step = {"daily": 86400.0, "weekly": 604800.0}.get(rem.get("repeat"))
+                    next_at = None
+                    if step:
+                        next_at = rem["fire_at"] + step
+                        while next_at <= now:
+                            next_at += step
+                    await asyncio.to_thread(self.state.fire_reminder,
+                                            rem["id"], now, next_at)
+                    snap = await asyncio.to_thread(self._reminder_snapshot)
+                    await self.broadcast({"type": "reminder-fired",
+                                          "reminder": rem,
+                                          "fired_at": now,
+                                          **snap})
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                continue
+
+    @staticmethod
+    def _next_clock(hour: int, minute: int, now: float,
+                    tomorrow: bool = False) -> float:
+        when = datetime.fromtimestamp(now).replace(
+            hour=hour, minute=minute, second=0, microsecond=0)
+        if tomorrow:
+            when += timedelta(days=1)
+        elif when.timestamp() <= now:
+            when += timedelta(days=1)
+        return when.timestamp()
+
+    @classmethod
+    def _reminder_intent(cls, text: str) -> tuple[str, dict] | None:
+        """Chat commands (F03): ('reminder', payload) | ('clarify', {}).
+
+        Understands: «напомни X через 10 минут», «напомни X в 18:30»,
+        «напомни X завтра в 08:00», «будильник на 7:00», «таймер на 5 минут».
+        Returns None when the text is not a reminder command at all.
+        """
+        raw = (text or "").strip()
+        low = raw.lower()
+        now = time.time()
+        units = (("сек", 1), ("мин", 60), ("час", 3600), ("ден", 86400))
+
+        def unit_seconds(word: str) -> int | None:
+            for prefix, mult in units:
+                if word.startswith(prefix):
+                    return mult
+            return None
+
+        if low.startswith("будильник"):
+            m = re.search(r"(?:на|в)\s+(\d{1,2})[:.](\d{2})", low)
+            if not m:
+                return "clarify", {}
+            hour, minute = int(m.group(1)), int(m.group(2))
+            if not (0 <= hour < 24 and 0 <= minute < 60):
+                return "clarify", {}
+            return "reminder", {"kind": "alarm", "repeat": "daily",
+                                 "fire_at": cls._next_clock(hour, minute, now),
+                                 "text": "Будильник"}
+        if low.startswith("таймер"):
+            m = re.search(r"(\d+)\s*([а-яё]+)", low)
+            if not m:
+                return "clarify", {}
+            mult = unit_seconds(m.group(2))
+            if not mult:
+                return "clarify", {}
+            return "reminder", {"kind": "timer", "repeat": "none",
+                                 "fire_at": now + int(m.group(1)) * mult,
+                                 "text": raw.strip(" .!") or "Таймер"}
+        if not low.startswith("напомни"):
+            return None
+        body = raw[len("напомни"):].strip()
+        low_body = body.lower()
+        m = re.search(r"через\s+(\d+)\s*([а-яё]+)", low_body)
+        if m:
+            mult = unit_seconds(m.group(2))
+            if mult:
+                text_part = (body[:m.start()] + " " + body[m.end():]).strip(" ,—–-.")
+                return "reminder", {"kind": "reminder", "repeat": "none",
+                                     "fire_at": now + int(m.group(1)) * mult,
+                                     "text": text_part or "Напоминание"}
+        m = re.search(r"(завтра)?\s*(?:в|на)\s+(\d{1,2})[:.](\d{2})", low_body)
+        if m:
+            hour, minute = int(m.group(2)), int(m.group(3))
+            if not (0 <= hour < 24 and 0 <= minute < 60):
+                return "clarify", {}
+            fire_at = cls._next_clock(hour, minute, now, tomorrow=bool(m.group(1)))
+            text_part = (body[:m.start()] + " " + body[m.end():]).strip(" ,—–-.")
+            return "reminder", {"kind": "reminder", "repeat": "none",
+                                 "fire_at": fire_at,
+                                 "text": text_part or "Напоминание"}
+        return "clarify", {}
+
     # --- test support ---------------------------------------------------------
     def clear_all_test_data(self) -> dict:
         """Test-only: clear all user data (memory, chat, events, money, settings)."""
         with self.state._lock, self.state._connect() as conn:
             conn.execute("DELETE FROM memory_notes")
+            conn.execute("DELETE FROM reminders")
             conn.execute("DELETE FROM chat_messages")
             conn.execute("DELETE FROM events")
             conn.execute("DELETE FROM money_records")
@@ -376,7 +535,8 @@ class Core:
                 "DELETE FROM settings WHERE key IN (?, ?)",
                 (SOUL_SETTING, CONSTITUTION_SETTING),
             )
-        return {"ok": True, **self._memory_snapshot()}
+        return {"ok": True, **self._memory_snapshot(),
+                "reminders": self._reminder_snapshot()}
 
     def set_soul_request(self, data: dict) -> dict:
         soul = str(data.get("soul", "")).strip()
@@ -478,6 +638,33 @@ class Core:
         text = (text or "").strip()
         msg = self.state.add_message("user", text, None)
         await self.broadcast({"type": "user", "message": msg, "source": source})
+        rem_intent = self._reminder_intent(text)
+        if rem_intent is not None:
+            kind, payload = rem_intent
+            src = "voice" if source == "voice" else "chat"
+            if kind == "clarify":
+                answer = ("Уточните, когда напомнить. Например: «напомни позвонить маме "
+                          "через 10 минут» или «напомни забрать посылку в 18:30».")
+            else:
+                res = self.add_reminder_request(payload, default_source=src)
+                if res.get("ok"):
+                    when = datetime.fromtimestamp(payload["fire_at"]).strftime(
+                        "%d.%m.%Y %H:%M")
+                    answer = f"Напомню «{payload['text']}» — {when}."
+                    await self.broadcast({
+                        "type": "reminders",
+                        **await asyncio.to_thread(self._reminder_snapshot)})
+                else:
+                    answer = res.get("error", "Не смогла поставить напоминание")
+            saved = self.state.add_message("assistant", answer, self.active_id)
+            await self.broadcast({"type": "state", "state": "speaking"})
+            await self.broadcast({"type": "reply", "message": saved,
+                                  "model": None,
+                                  "provider": self.active_id,
+                                  "voice": self.active_voice_id,
+                                  "speak": self.active_voice_id != "none"})
+            await self.broadcast({"type": "state", "state": "idle"})
+            return
         intent = self._memory_intent(text)
         if intent is not None:
             kind, payload = intent
@@ -530,6 +717,7 @@ class Core:
                 "voice": self.voice_statuses(),
                 "planner": self.planner_snapshot(),
                 "memory": self._memory_snapshot(),
+                "reminders": self._reminder_snapshot(),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -693,6 +881,28 @@ class Core:
                         await ws.send(json.dumps({"type": "error",
                                                   "text": res.get("error", "Ошибка очистки")},
                                                  ensure_ascii=False))
+                elif kind == "reminders":
+                    snap = await asyncio.to_thread(self._reminder_snapshot)
+                    await ws.send(json.dumps({"type": "reminders", **snap},
+                                             ensure_ascii=False))
+                elif kind == "reminder-add":
+                    res = await asyncio.to_thread(
+                        self.add_reminder_request, data.get("reminder") or {})
+                    if res.get("ok"):
+                        await self.broadcast({"type": "reminders", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка напоминания")},
+                                                 ensure_ascii=False))
+                elif kind == "reminder-delete":
+                    res = await asyncio.to_thread(
+                        self.delete_reminder_request, data.get("id", ""))
+                    if res.get("ok"):
+                        await self.broadcast({"type": "reminders", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Напоминание не найдено")},
+                                                 ensure_ascii=False))
         except Exception:
             pass
         finally:
@@ -733,7 +943,8 @@ async def http_handler(core: Core, request) -> Response:
     if path == "/api/test/clear" and request.method == "POST":
         res = core.clear_all_test_data()
         if res.get("ok"):
-            await core.broadcast({"type": "memory", **res})
+            await core.broadcast({"type": "memory", **core._memory_snapshot()})
+            await core.broadcast({"type": "reminders", **core._reminder_snapshot()})
         body = json.dumps(res, ensure_ascii=False).encode("utf-8")
         return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
     return _static_response(core, path)
@@ -750,7 +961,11 @@ async def main() -> None:
 
     async with serve(handler, HOST, PORT, process_request=http_conn) as server:
         print(f"Bastet core: http://{HOST}:{PORT}/  ws://{HOST}:{PORT}/core/stream")
-        await server.serve_forever()
+        ticker = asyncio.create_task(core.reminder_loop())
+        try:
+            await server.serve_forever()
+        finally:
+            ticker.cancel()
 
 
 if __name__ == "__main__":

@@ -99,6 +99,17 @@ const els = {
   constitutionText: $("#constitutionText"),
   soulError: $("#soulError"),
   soulStatus: $("#soulStatus"),
+  reminderCounts: $("#reminderCounts"),
+  reminderList: $("#reminderList"),
+  reminderFiredList: $("#reminderFiredList"),
+  reminderForm: $("#reminderForm"),
+  reminderKind: $("#reminderKind"),
+  reminderText: $("#reminderText"),
+  reminderWhen: $("#reminderWhen"),
+  reminderMinutes: $("#reminderMinutes"),
+  reminderRepeat: $("#reminderRepeat"),
+  reminderError: $("#reminderError"),
+  reminderStatus: $("#reminderStatus"),
 };
 
 const PROVIDER_META = {
@@ -164,6 +175,9 @@ let memoryData = null; // last memory snapshot from core
 let memoryKindFilter = "all";
 let memorySearchText = "";
 let memoryEditingId = null; // note id being corrected (supersede flow)
+
+// --- S09 reminders state ---
+let reminderData = null; // last reminders snapshot from core
 
 const MONTH_NAMES = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
   "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
@@ -752,6 +766,108 @@ function renderMemory(data) {
 }
 
 
+// --- S09 напоминания, будильник, таймер (F03) --------------------------------
+const REMINDER_KIND_LABELS = {
+  reminder: "Напоминание", alarm: "Будильник", timer: "Таймер",
+};
+const REMINDER_REPEAT_LABELS = {
+  none: "один раз", daily: "каждый день", weekly: "каждую неделю",
+};
+
+function fmtRelative(ts) {
+  if (!ts) return "";
+  const diff = Math.round(ts - Date.now() / 1000);
+  const abs = Math.abs(diff);
+  if (abs < 60) return diff >= 0 ? "меньше минуты" : "только что";
+  if (abs < 3600) {
+    const m = Math.round(abs / 60);
+    return diff >= 0 ? "через " + m + " мин" : m + " мин назад";
+  }
+  if (abs < 86400) {
+    const h = Math.round(abs / 3600);
+    return diff >= 0 ? "через " + h + " ч" : h + " ч назад";
+  }
+  const d = Math.round(abs / 86400);
+  return diff >= 0 ? "через " + d + " дн" : d + " дн назад";
+}
+
+function localInputToEpoch(value) {
+  if (!value) return 0;
+  const t = new Date(value).getTime();
+  return isFinite(t) ? t / 1000 : 0;
+}
+
+function defaultReminderWhen() {
+  const d = new Date(Date.now() + 3600 * 1000);
+  d.setSeconds(0, 0);
+  els.reminderWhen.value =
+    isoDay(d) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+
+function syncReminderKind() {
+  const isTimer = els.reminderKind.value === "timer";
+  $("#reminderWhenRow").hidden = isTimer;
+  $("#reminderMinutesRow").hidden = !isTimer;
+}
+
+function renderReminderList(container, items, fired) {
+  container.innerHTML = "";
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = fired
+      ? "Пока ничего не сработало."
+      : "Напоминаний пока нет. Добавьте ниже или скажите в диалоге «напомни …».";
+    container.appendChild(p);
+    return;
+  }
+  items.forEach((r) => {
+    const row = document.createElement("div");
+    row.className = "reminder-item" + (fired ? " is-fired" : "");
+    const main = document.createElement("div");
+    main.className = "reminder-main";
+    const textEl = document.createElement("div");
+    textEl.className = "reminder-text";
+    textEl.textContent = r.text;
+    const meta = document.createElement("div");
+    meta.className = "reminder-meta";
+    meta.textContent =
+      (REMINDER_KIND_LABELS[r.kind] || r.kind) + " · " +
+      (REMINDER_REPEAT_LABELS[r.repeat] || r.repeat) +
+      (r.source === "voice" ? " · голосом" : r.source === "chat" ? " · из чата" : "");
+    const when = document.createElement("div");
+    when.className = "reminder-when";
+    when.textContent = fired
+      ? "Сработало " + fmtDateTime(r.fired_at)
+      : fmtDateTime(r.fire_at) + " · " + fmtRelative(r.fire_at);
+    main.append(textEl, meta, when);
+    const actions = document.createElement("div");
+    actions.className = "reminder-actions";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "Удалить";
+    del.addEventListener("click", () => {
+      if (wsOpen()) ws.send(JSON.stringify({ type: "reminder-delete", id: r.id }));
+    });
+    actions.appendChild(del);
+    row.append(main, actions);
+    container.appendChild(row);
+  });
+}
+
+function renderReminders(data) {
+  if (!data) return;
+  reminderData = data;
+  const counts = data.counts || {};
+  els.reminderCounts.textContent =
+    "Активных: " + (counts.upcoming || 0) + " · сработало: " + (counts.fired || 0) +
+    " · всего: " + (counts.total || 0);
+  renderReminderList(els.reminderList, data.reminders || [], false);
+  renderReminderList(els.reminderFiredList, data.fired || [], true);
+}
+
+
 function renderPlanner(data) {
   if (!data) return;
   plannerData = data;
@@ -1324,6 +1440,19 @@ function handleServerMessage(data) {
       }
       els.soulStatus.textContent = "";
       break;
+    case "reminders":
+      renderReminders(data);
+      els.reminderStatus.textContent = "";
+      break;
+    case "reminder-fired": {
+      renderReminders(data);
+      const fired = (data.reminder && data.reminder.text) || "";
+      els.reminderStatus.textContent = fired ? "Сработало: " + fired : "Сработало напоминание";
+      setWidgetState("speaking");
+      speak("Сработало напоминание: " + fired);
+      setTimeout(() => setWidgetState("idle"), 1200);
+      break;
+    }
     case "error":
       setWidgetState("error");
       addError(data.text);
@@ -1409,6 +1538,52 @@ els.soulForm.addEventListener("submit", (e) => {
   }));
   els.soulStatus.textContent = "Отправлено ядру…";
 });
+
+// --- S09 reminder handlers ---
+els.reminderKind.addEventListener("change", syncReminderKind);
+syncReminderKind();
+
+els.reminderForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  els.reminderError.hidden = true;
+  const text = els.reminderText.value.trim();
+  if (!text) {
+    els.reminderError.textContent = "Напишите, что напомнить.";
+    els.reminderError.hidden = false;
+    return;
+  }
+  const kind = els.reminderKind.value || "reminder";
+  let fireAt = 0;
+  if (kind === "timer") {
+    const minutes = parseFloat(els.reminderMinutes.value);
+    if (!isFinite(minutes) || minutes <= 0) {
+      els.reminderError.textContent = "Укажите, через сколько минут сработает таймер.";
+      els.reminderError.hidden = false;
+      return;
+    }
+    fireAt = Date.now() / 1000 + minutes * 60;
+  } else {
+    fireAt = localInputToEpoch(els.reminderWhen.value);
+    if (!fireAt) {
+      els.reminderError.textContent = "Укажите дату и время срабатывания.";
+      els.reminderError.hidden = false;
+      return;
+    }
+  }
+  if (!wsOpen()) { els.reminderStatus.textContent = "Нет связи с ядром."; return; }
+  ws.send(JSON.stringify({
+    type: "reminder-add",
+    reminder: {
+      text: text,
+      kind: kind,
+      fire_at: fireAt,
+      repeat: els.reminderRepeat.value || "none",
+      source: "manual",
+    },
+  }));
+  els.reminderStatus.textContent = "Отправлено ядру…";
+});
+
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(proto + "//" + location.host + "/core/stream");
@@ -1430,12 +1605,13 @@ function connect() {
   } catch (_) {}
   setConn(false);
   const hashView = (location.hash || "").replace("#", "");
-  if (["chat", "brain", "voice", "planner", "finance-personal"].includes(hashView)) {
-    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные", memory: "Память и душа" };
+  if (["chat", "brain", "voice", "planner", "finance-personal", "memory", "reminders"].includes(hashView)) {
+    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные", memory: "Память и душа", reminders: "Напоминания" };
     showView(hashView, titles[hashView] || "Диалог с Бастет");
   }
   els.evDate.value = isoDay(new Date());
   selectedDay = isoDay(new Date());
+  defaultReminderWhen();
   connect();
 })();
 

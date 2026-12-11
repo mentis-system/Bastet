@@ -11,17 +11,17 @@ function watchErrors(page, bag) {
   page.on('pageerror', (err) => bag.push('pageerror: ' + err.message));
 }
 
-const REAL_VIEWS = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory'];
+const REAL_VIEWS = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory', 'reminders'];
 
 test.describe('Bastet sidebar restructure', () => {
-  test('UI loads with no console errors; 8 groups; 35 inactive items', async ({ page }) => {
+  test('UI loads with no console errors; 8 groups; 33 inactive items', async ({ page }) => {
     const errors = [];
     watchErrors(page, errors);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('#view-chat')).toBeVisible();
     await expect(page.locator('#nav .nav-group-title')).toHaveCount(8);
-    await expect(page.locator('#nav .nav-item.is-inactive')).toHaveCount(35);
+    await expect(page.locator('#nav .nav-item.is-inactive')).toHaveCount(33);
     await expect(page.locator('#firstStepsBtn')).toBeVisible();
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
@@ -113,6 +113,49 @@ test.describe('Bastet sidebar restructure', () => {
     await page.locator('.memory-item', { hasText: 'кофе с корицей' })
       .locator('button', { hasText: 'Удалить' }).click();
     await expect(page.locator('#memoryList')).not.toContainText('кофе с корицей');
+
+    expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
+  });
+
+  test('reminders screen: timer and reminder round-trip through the form', async ({ page }) => {
+    const errors = [];
+    watchErrors(page, errors);
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+    await expect(page.locator('#connStatus')).toHaveText('Ядро подключено', { timeout: 10000 });
+
+    const clear = await page.request.post('http://127.0.0.1:8765/api/test/clear');
+    expect(clear.ok()).toBeTruthy();
+
+    await page.locator('#nav .nav-item[data-view="reminders"]').first().click();
+    await expect(page.locator('#view-reminders')).toBeVisible();
+    await expect(page.locator('#reminderList')).toContainText('Напоминаний пока нет', { timeout: 10000 });
+
+    // a timer: the form swaps "когда" for "через сколько минут"
+    await page.locator('#reminderKind').selectOption('timer');
+    await expect(page.locator('#reminderMinutesRow')).toBeVisible();
+    await expect(page.locator('#reminderWhenRow')).toBeHidden();
+    await page.locator('#reminderText').fill('e2e: встать и размяться');
+    await page.locator('#reminderMinutes').fill('15');
+    await page.locator('#reminderForm button[type="submit"]').click();
+    await expect(page.locator('#reminderList')).toContainText('встать и размяться', { timeout: 10000 });
+    await expect(page.locator('#reminderCounts')).toContainText('Активных: 1');
+
+    // a plain reminder with an explicit time
+    await page.locator('#reminderKind').selectOption('reminder');
+    await expect(page.locator('#reminderWhenRow')).toBeVisible();
+    await page.locator('#reminderText').fill('e2e: позвонить в сервис');
+    await page.locator('#reminderForm button[type="submit"]').click();
+    await expect(page.locator('#reminderList')).toContainText('позвонить в сервис', { timeout: 10000 });
+    await expect(page.locator('#reminderCounts')).toContainText('Активных: 2');
+
+    // delete both through the UI buttons
+    await page.locator('.reminder-item', { hasText: 'встать и размяться' })
+      .locator('button', { hasText: 'Удалить' }).click();
+    await expect(page.locator('#reminderList')).not.toContainText('встать и размяться');
+    await page.locator('.reminder-item', { hasText: 'позвонить в сервис' })
+      .locator('button', { hasText: 'Удалить' }).click();
+    await expect(page.locator('#reminderList')).not.toContainText('позвонить в сервис');
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
   });

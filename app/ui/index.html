@@ -20,8 +20,8 @@
       <span class="nav-group-title">Планировщик</span>
       <button type="button" class="nav-item" data-view="planner">Календарь</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Задачи">Задачи</button>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Напоминания">Напоминания</button>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Будильник">Будильник</button>
+      <button type="button" class="nav-item" data-view="reminders">Напоминания</button>
+      <button type="button" class="nav-item" data-view="reminders">Будильник</button>
 
       <span class="nav-group-title">Финансы</span>
       <button type="button" class="nav-item" data-view="finance-personal">Личные</button>
@@ -331,6 +331,59 @@
           </div>
           <p class="form-error" id="soulError" role="alert" hidden></p>
           <p class="muted" id="soulStatus" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- S09 напоминания, будильник, таймер (F03) -->
+    <section class="view" id="view-reminders" aria-label="Напоминания">
+      <p class="view-lead">Напоминания, будильники и таймеры. Сработавшее напоминание
+      попадает в список выполненного; повторяющееся переносится на следующий день или неделю.
+      В диалоге работает: «напомни … через 10 минут», «напомни … в 18:30», «будильник на 7:00».</p>
+
+      <div class="card">
+        <div class="planner-head">
+          <h3 class="card-title">Ближайшие</h3>
+          <p class="muted" id="reminderCounts"></p>
+        </div>
+        <div id="reminderList" class="reminder-list"><p class="muted">Напоминаний пока нет.</p></div>
+        <h3 class="subhead">Сработало</h3>
+        <div id="reminderFiredList" class="reminder-list"><p class="muted">Пока ничего не сработало.</p></div>
+      </div>
+
+      <div class="card config-card">
+        <h3 class="card-title">Новое напоминание</h3>
+        <form id="reminderForm">
+          <div class="field">
+            <label for="reminderKind">Вид</label>
+            <select id="reminderKind">
+              <option value="reminder">Напоминание</option>
+              <option value="alarm">Будильник</option>
+              <option value="timer">Таймер</option>
+            </select>
+            <label for="reminderText">Что напомнить</label>
+            <input id="reminderText" type="text" maxlength="500"
+                   placeholder="Позвонить маме" autocomplete="off">
+            <div id="reminderWhenRow">
+              <label for="reminderWhen">Когда</label>
+              <input id="reminderWhen" type="datetime-local">
+            </div>
+            <div id="reminderMinutesRow" hidden>
+              <label for="reminderMinutes">Через сколько минут</label>
+              <input id="reminderMinutes" type="number" min="1" max="1440" value="10">
+            </div>
+            <label for="reminderRepeat">Повтор</label>
+            <select id="reminderRepeat">
+              <option value="none">Один раз</option>
+              <option value="daily">Каждый день</option>
+              <option value="weekly">Каждую неделю</option>
+            </select>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Поставить</button>
+          </div>
+          <p class="form-error" id="reminderError" role="alert" hidden></p>
+          <p class="muted" id="reminderStatus" role="status"></p>
         </form>
       </div>
     </section>

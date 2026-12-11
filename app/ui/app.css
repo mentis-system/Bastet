@@ -268,6 +268,20 @@ body {
   background: radial-gradient(circle at 35% 35%, var(--color-accent-strong), var(--color-accent));
 }
 
+/* --- S09 напоминания, будильник, таймер (F03) --- */
+.reminder-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.reminder-item {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.reminder-item .reminder-main { min-width: 0; }
+.reminder-item .reminder-text { overflow-wrap: anywhere; }
+.reminder-item .reminder-meta { color: var(--color-text-muted); font: var(--text-xs) var(--font-sans); }
+.reminder-item .reminder-when { color: var(--color-accent-strong); font: var(--text-sm) var(--font-sans); }
+.reminder-item .reminder-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
+.reminder-item.is-fired { opacity: .62; }
+
 /* --- responsive (390px) --- */
 @media (max-width: 760px) {
   .shell { flex-direction: column; }

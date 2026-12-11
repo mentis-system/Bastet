@@ -41,6 +41,22 @@ async def _wait_memory(ws, tries: int = 8) -> dict:
     raise AssertionError("no memory broadcast received")
 
 
+async def _wait_reminders(ws, tries: int = 8) -> dict:
+    for _ in range(tries):
+        m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+        if m.get("type") == "reminders":
+            return m
+    raise AssertionError("no reminders broadcast received")
+
+
+async def _wait_reminder_fired(ws, tries: int = 20) -> dict:
+    for _ in range(tries):
+        m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+        if m.get("type") == "reminder-fired":
+            return m
+    raise AssertionError("no reminder-fired broadcast received")
+
+
 async def _planner_roundtrip(ws, title: str) -> dict:
     """Add a timed event tomorrow 10:00-11:00 local; expect a planner snap."""
     import datetime as _dt
@@ -58,6 +74,9 @@ async def main() -> int:
     # (leftover events there break the planner phases deterministically).
     srv_mod.STATE_DIR = Path(tempfile.mkdtemp(prefix="bastet-smoke-"))
     core = srv_mod.Core()
+    # The reminder ticker normally lives in server.main(); this smoke server
+    # runs its own loop, so start the ticker here too.
+    ticker = asyncio.create_task(core.reminder_loop())
 
     async def handler(ws):
         await core.handle_ws(ws)
@@ -384,6 +403,67 @@ async def main() -> int:
                 await _wait_memory(ws)
             print("memory cleanup: OK", flush=True)
 
+            # --- S09 reminders, alarm, timer (F03) --------------------------
+            assert "reminders" in hello, sorted(hello.keys())
+
+            # add a reminder that fires in ~2 seconds: the ticker must
+            # broadcast reminder-fired and move it into the fired list
+            import time as _time
+            await ws.send(json.dumps({"type": "reminder-add", "reminder": {
+                "text": "smoke: выпить воду", "kind": "reminder",
+                "fire_at": _time.time() + 2, "repeat": "none",
+                "source": "manual"}}))
+            rsnap = await _wait_reminders(ws)
+            texts = {r["text"] for r in rsnap["reminders"]}
+            assert "smoke: выпить воду" in texts, texts
+            assert rsnap["counts"]["upcoming"] >= 1, rsnap["counts"]
+            print("reminder add: OK", flush=True)
+
+            fired = await _wait_reminder_fired(ws)
+            assert fired["reminder"]["text"] == "smoke: выпить воду", fired
+            assert fired["fired_at"] > 0, fired
+            assert any(r["text"] == "smoke: выпить воду"
+                       for r in fired["fired"]), fired
+            print("reminder fired: OK", flush=True)
+
+            # repeating reminder stays active and moves to the next occurrence
+            await ws.send(json.dumps({"type": "reminder-add", "reminder": {
+                "text": "smoke: будильник", "kind": "alarm",
+                "fire_at": _time.time() + 2, "repeat": "daily",
+                "source": "manual"}}))
+            await _wait_reminders(ws)
+            fired = await _wait_reminder_fired(ws)
+            assert fired["reminder"]["text"] == "smoke: будильник", fired
+            daily = next(r for r in fired["reminders"]
+                         if r["text"] == "smoke: будильник")
+            assert daily["active"] == 1, daily
+            assert daily["fire_at"] > _time.time(), daily
+            print("reminder repeat daily: OK", flush=True)
+
+            # chat command: напомни ... через N минут
+            await ws.send(json.dumps({"type": "say",
+                                      "text": "напомни позвонить маме через 10 минут"}))
+            reply_text = ""
+            for _ in range(12):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                if m.get("type") == "reply":
+                    reply_text = m["message"]["text"]
+                if m.get("type") == "state" and m.get("state") == "idle" and reply_text:
+                    break
+            assert "Напомню" in reply_text and "позвонить маме" in reply_text, reply_text
+            print("chat напомни: OK", flush=True)
+
+            # delete removes it from the list
+            await ws.send(json.dumps({"type": "reminders"}))
+            rsnap = await _wait_reminders(ws)
+            target = next(r for r in rsnap["reminders"]
+                          if r["text"] == "smoke: будильник")
+            await ws.send(json.dumps({"type": "reminder-delete", "id": target["id"]}))
+            rsnap = await _wait_reminders(ws)
+            assert all(r["text"] != "smoke: будильник"
+                       for r in rsnap["reminders"]), rsnap
+            print("reminder delete: OK", flush=True)
+
             # REST test-clear endpoint: wipes the tables, answers with the
             # fresh snapshot and broadcasts it to every connected client.
             await ws.send(json.dumps({"type": "memory-add", "note": {
@@ -403,11 +483,15 @@ async def main() -> int:
             assert status == 200, status
             assert payload.get("ok") is True, payload
             assert payload.get("notes") == [], payload
+            assert payload.get("reminders", {}).get("reminders") == [], payload
             msnap = await _wait_memory(ws)  # broadcast of the cleared snapshot
             assert msnap["notes"] == [], msnap["notes"]
             assert msnap.get("soul") == "" and msnap.get("constitution") == "", msnap
+            rsnap = await _wait_reminders(ws)
+            assert rsnap["reminders"] == [], rsnap["reminders"]
             print("REST /api/test/clear: OK", flush=True)
 
+    ticker.cancel()
     print("SMOKE PASS", flush=True)
     return 0
 

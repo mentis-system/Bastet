@@ -78,10 +78,25 @@ class State:
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS reminders (
+                    id TEXT PRIMARY KEY,
+                    text TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'reminder'
+                        CHECK (kind IN ('reminder','alarm','timer')),
+                    fire_at REAL NOT NULL,
+                    repeat TEXT NOT NULL DEFAULT 'none'
+                        CHECK (repeat IN ('none','daily','weekly')),
+                    source TEXT NOT NULL DEFAULT 'manual'
+                        CHECK (source IN ('voice','chat','manual')),
+                    created_at REAL NOT NULL,
+                    fired_at REAL,
+                    active INTEGER NOT NULL DEFAULT 1
+                );
                 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at);
                 CREATE INDEX IF NOT EXISTS idx_money_date ON money_records(occurred_on DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_updated ON memory_notes(updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_supersedes ON memory_notes(supersedes_id);
+                CREATE INDEX IF NOT EXISTS idx_reminders_fire ON reminders(active, fire_at);
                 """
             )
 
@@ -383,3 +398,62 @@ class State:
     def active_memory_context(self, limit: int = 40) -> list[dict]:
         """Current notes for the brain system context, newest first."""
         return self.list_memory(limit=limit)
+
+    # --- reminders (S09/F03) -----------------------------------------------
+    # A reminder is "active" while it still has an upcoming occurrence.
+    # One-shot reminders become inactive when they fire; daily/weekly ones
+    # keep firing and are moved to the next occurrence (fired_at keeps the
+    # time of the last firing for the "сработало" history).
+    def add_reminder(self, text: str, kind: str = "reminder", fire_at: float = 0.0,
+                     repeat: str = "none", source: str = "manual") -> dict:
+        now = time.time()
+        row = {
+            "id": str(uuid.uuid4()),
+            "text": text,
+            "kind": kind,
+            "fire_at": float(fire_at),
+            "repeat": repeat,
+            "source": source,
+        }
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO reminders(id, text, kind, fire_at, repeat, source, "
+                "created_at, fired_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1)",
+                (row["id"], text, kind, row["fire_at"], repeat, source, now),
+            )
+        return dict(row, created_at=now, fired_at=None, active=1)
+
+    def list_reminders(self) -> list[dict]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, text, kind, fire_at, repeat, source, created_at, "
+                "fired_at, active FROM reminders ORDER BY fire_at ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def due_reminders(self, now: float) -> list[dict]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, text, kind, fire_at, repeat, source, created_at, "
+                "fired_at, active FROM reminders "
+                "WHERE active = 1 AND fire_at <= ? ORDER BY fire_at ASC",
+                (now,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def fire_reminder(self, reminder_id: str, when: float,
+                      next_fire_at: float | None = None) -> bool:
+        """Mark a reminder as fired. next_fire_at keeps repeating ones alive."""
+        with self._lock, self._connect() as conn:
+            if next_fire_at is None:
+                cur = conn.execute(
+                    "UPDATE reminders SET fired_at = ?, active = 0 WHERE id = ?",
+                    (when, reminder_id))
+            else:
+                cur = conn.execute(
+                    "UPDATE reminders SET fired_at = ?, fire_at = ? WHERE id = ?",
+                    (when, next_fire_at, reminder_id))
+            return cur.rowcount > 0
+
+    def delete_reminder(self, reminder_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+            return cur.rowcount > 0
