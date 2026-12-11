@@ -1,0 +1,28 @@
+#!/bin/sh
+# Pre-commit guard: не даём закоммитить следы чужого продукта или новые
+# внешние ссылки. Проверяет staged-файлы через replica/brand_sweep.py.
+# Обойти осознанно можно только переменной BASTET_SKIP_BRAND_SWEEP=1
+# (это видно в логе и в обсуждении коммита).
+set -e
+ROOT=$(git rev-parse --show-toplevel)
+
+if [ -n "$BASTET_SKIP_BRAND_SWEEP" ]; then
+  echo "pre-commit: brand_sweep ПРОПУЩЕН (BASTET_SKIP_BRAND_SWEEP=1)"
+  exit 0
+fi
+
+PY=""
+for c in "$ROOT/.venv312/Scripts/python.exe" "$ROOT/.venv/bin/python" \
+         "$ROOT/.venv312/bin/python" python3 python; do
+  if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then
+    PY="$c"
+    break
+  fi
+done
+
+if [ -z "$PY" ]; then
+  echo "pre-commit: python не найден — проверку brand_sweep пропускаю." >&2
+  exit 0
+fi
+
+exec "$PY" "$ROOT/replica/brand_sweep.py"
