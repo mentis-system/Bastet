@@ -84,6 +84,21 @@ const els = {
   bvAutoSend: $("#bvAutoSend"),
   bvTestBtn: $("#bvTestBtn"),
   bvStatus: $("#bvStatus"),
+  memoryCounts: $("#memoryCounts"),
+  memorySearch: $("#memorySearch"),
+  memoryList: $("#memoryList"),
+  memorySupersededNote: $("#memorySupersededNote"),
+  memoryForm: $("#memoryForm"),
+  memoryKind: $("#memoryKind"),
+  memoryText: $("#memoryText"),
+  memoryError: $("#memoryError"),
+  memoryStatus: $("#memoryStatus"),
+  memoryCancelEditBtn: $("#memoryCancelEditBtn"),
+  soulForm: $("#soulForm"),
+  soulText: $("#soulText"),
+  constitutionText: $("#constitutionText"),
+  soulError: $("#soulError"),
+  soulStatus: $("#soulStatus"),
 };
 
 const PROVIDER_META = {
@@ -143,6 +158,12 @@ let moneyCurrencyFilter = "ALL";
 let moneyDefaultCurrency = "USD";
 let lastAddedEventId = null;
 let lastAddedMoneyId = null;
+
+// --- S10 memory & soul state ---
+let memoryData = null; // last memory snapshot from core
+let memoryKindFilter = "all";
+let memorySearchText = "";
+let memoryEditingId = null; // note id being corrected (supersede flow)
 
 const MONTH_NAMES = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
   "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
@@ -608,6 +629,129 @@ function renderPending() {
   });
 }
 
+// --- S10 memory & soul (F05) -------------------------------------------------
+const MEMORY_KIND_LABELS = {
+  fact: "Факт", preference: "Предпочтение", context: "Контекст",
+};
+const MEMORY_SOURCE_LABELS = {
+  voice: "голосом", chat: "из чата", manual: "вручную",
+};
+
+function fmtDateTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return pad2(d.getDate()) + "." + pad2(d.getMonth() + 1) + "." +
+    d.getFullYear() + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+
+function requestMemory() {
+  if (!wsOpen()) return;
+  ws.send(JSON.stringify({
+    type: "memory",
+    kind: memoryKindFilter === "all" ? null : memoryKindFilter,
+    search: memorySearchText,
+  }));
+}
+
+function renderMemory(data) {
+  if (!data) return;
+  memoryData = data;
+  const counts = data.counts || {};
+  els.memoryCounts.textContent =
+    "Актуальных: " + (counts.current || 0) + " · всего: " + (counts.total || 0) +
+    " (факты: " + (counts.fact || 0) + ", предпочтения: " +
+    (counts.preference || 0) + ", контекст: " + (counts.context || 0) + ")";
+  const soulEl = els.soulText;
+  if (document.activeElement !== soulEl) soulEl.value = data.soul || "";
+  const consEl = els.constitutionText;
+  if (document.activeElement !== consEl) consEl.value = data.constitution || "";
+  const notes = data.notes || [];
+  const supersededIds = new Set();
+  notes.forEach((n) => { if (n.supersedes_id) supersededIds.add(n.supersedes_id); });
+  const noteById = {};
+  notes.forEach((n) => { noteById[n.id] = n; });
+  els.memoryList.innerHTML = "";
+  els.memorySupersededNote.hidden = !supersededIds.size;
+  if (!notes.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = (memorySearchText || memoryKindFilter !== "all")
+      ? "По этому запросу ничего не найдено."
+      : "Память пуста. Скажите «запомни …» в диалоге или запишите форму ниже.";
+    els.memoryList.appendChild(p);
+    return;
+  }
+  notes.forEach((n) => {
+    const isSuperseded = supersededIds.has(n.id);
+    const row = document.createElement("div");
+    row.className = "memory-item" + (isSuperseded ? " is-superseded" : "");
+    const main = document.createElement("div");
+    main.className = "memory-main";
+    const textEl = document.createElement("div");
+    textEl.className = "memory-text";
+    textEl.textContent = n.text;
+    const meta = document.createElement("div");
+    meta.className = "memory-kind";
+    meta.textContent =
+      (MEMORY_KIND_LABELS[n.kind] || n.kind) + " · " +
+      (MEMORY_SOURCE_LABELS[n.source] || n.source || "вручную") + " · " +
+      fmtDateTime(n.updated_at || n.created_at) +
+      (isSuperseded ? " · заменено более поздней записью" : "");
+    main.append(textEl, meta);
+    if (isSuperseded) {
+      const chain = [n];
+      const seen = new Set([n.id]);
+      let cur = n;
+      while (cur && cur.supersedes_id && !seen.has(cur.supersedes_id)) {
+        const prev = noteById[cur.supersedes_id];
+        if (!prev) break;
+        chain.unshift(prev);
+        seen.add(prev.id);
+        cur = prev;
+      }
+      if (chain.length > 1) {
+        const ol = document.createElement("ol");
+        ol.className = "memory-chain";
+        chain.forEach((c) => {
+          const li = document.createElement("li");
+          li.textContent = "«" + c.text + "» (" + fmtDateTime(c.created_at) + ")";
+          ol.appendChild(li);
+        });
+        main.appendChild(ol);
+      }
+    }
+    const actions = document.createElement("div");
+    actions.className = "memory-actions";
+    if (!isSuperseded) {
+      const fix = document.createElement("button");
+      fix.type = "button";
+      fix.className = "btn btn-ghost btn-sm";
+      fix.textContent = "Исправить";
+      fix.addEventListener("click", () => {
+        memoryEditingId = n.id;
+        els.memoryKind.value = n.kind || "fact";
+        els.memoryText.value = n.text || "";
+        els.memoryCancelEditBtn.hidden = false;
+        els.memoryStatus.textContent =
+          "Исправление: старая запись останется в истории (зачёркнута), новая станет актуальной.";
+        els.memoryText.focus();
+      });
+      actions.appendChild(fix);
+    }
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "Удалить";
+    del.addEventListener("click", () => {
+      if (wsOpen()) ws.send(JSON.stringify({ type: "memory-delete", id: n.id }));
+    });
+    actions.appendChild(del);
+    row.append(main, actions);
+    els.memoryList.appendChild(row);
+  });
+}
+
+
 function renderPlanner(data) {
   if (!data) return;
   plannerData = data;
@@ -1061,12 +1205,12 @@ els.moneyForm.addEventListener("submit", (e) => {
     amount,
     category: els.moneyCategory.value,
     note: els.moneyNote.value.trim(),
-    occurred_on: selectedDay || isoDay(new Date()),
   };
   if (!wsOpen()) { els.moneyStatus.textContent = "Нет связи с ядром."; return; }
   ws.send(JSON.stringify({ type: "money-add", record: rec }));
   els.moneyStatus.textContent = "Отправлено ядру…";
 });
+
 
 byokEl("cfgByokPreset").addEventListener("change", (e) => {
   applyByokPreset(e.target.value);
@@ -1105,6 +1249,7 @@ function handleServerMessage(data) {
       // leave the calendar empty (hello is one message).
       if (data.planner) {
         renderPlanner(data.planner);
+        if (data.memory) renderMemory(data.memory);
         if (!els.evDate.value) els.evDate.value = data.planner.today || isoDay(new Date());
       }
       renderProviders(data.providers || []);
@@ -1169,6 +1314,16 @@ function handleServerMessage(data) {
       }
       break;
     }
+    case "memory":
+      renderMemory(data);
+      if (memoryEditingId) {
+        memoryEditingId = null;
+        els.memoryText.value = "";
+        els.memoryCancelEditBtn.hidden = true;
+        els.memoryStatus.textContent = "Записано. Старая версия — в истории.";
+      }
+      els.soulStatus.textContent = "";
+      break;
     case "error":
       setWidgetState("error");
       addError(data.text);
@@ -1195,6 +1350,65 @@ function handleServerMessage(data) {
   }
 }
 
+// --- S10 memory handlers ---
+document.querySelectorAll("[data-memory-kind]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    memoryKindFilter = btn.dataset.memoryKind;
+    document.querySelectorAll("[data-memory-kind]").forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle("is-active", on);
+      b.classList.toggle("btn-primary", on);
+      b.classList.toggle("btn-ghost", !on);
+    });
+    requestMemory();
+  });
+});
+
+els.memorySearch.addEventListener("input", () => {
+  memorySearchText = els.memorySearch.value.trim();
+  requestMemory();
+});
+
+els.memoryForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  els.memoryError.hidden = true;
+  const text = els.memoryText.value.trim();
+  if (!text) {
+    els.memoryError.textContent = "Напишите, что запомнить.";
+    els.memoryError.hidden = false;
+    return;
+  }
+  if (!wsOpen()) { els.memoryStatus.textContent = "Нет связи с ядром."; return; }
+  const note = {
+    text,
+    kind: els.memoryKind.value || "fact",
+    source: "manual",
+  };
+  if (memoryEditingId) note.supersedes_id = memoryEditingId;
+  ws.send(JSON.stringify({ type: "memory-add", note }));
+  els.memoryStatus.textContent = "Отправлено ядру…";
+});
+
+els.memoryCancelEditBtn.addEventListener("click", () => {
+  memoryEditingId = null;
+  els.memoryText.value = "";
+  els.memoryCancelEditBtn.hidden = true;
+  els.memoryStatus.textContent = "Исправление отменено.";
+});
+
+els.soulForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  els.soulError.hidden = true;
+  if (!wsOpen()) { els.soulStatus.textContent = "Нет связи с ядром."; return; }
+  ws.send(JSON.stringify({
+    type: "memory-soul",
+    soul: {
+      soul: els.soulText.value.trim(),
+      constitution: els.constitutionText.value.trim(),
+    },
+  }));
+  els.soulStatus.textContent = "Отправлено ядру…";
+});
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(proto + "//" + location.host + "/core/stream");
@@ -1217,7 +1431,7 @@ function connect() {
   setConn(false);
   const hashView = (location.hash || "").replace("#", "");
   if (["chat", "brain", "voice", "planner", "finance-personal"].includes(hashView)) {
-    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные" };
+    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные", memory: "Память и душа" };
     showView(hashView, titles[hashView] || "Диалог с Бастет");
   }
   els.evDate.value = isoDay(new Date());

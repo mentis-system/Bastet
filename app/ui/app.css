@@ -221,6 +221,40 @@ body {
 .currency-filter { display: flex; gap: var(--space-1); flex-wrap: wrap; margin-bottom: var(--space-2); }
 .money-item .rec-currency { font-weight: 600; }
 
+/* --- memory & soul (S10/F05) --- */
+.memory-tools {
+  display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+.memory-tools input[type="search"] {
+  flex: 1; min-width: 180px;
+  background: var(--color-bg); color: var(--color-text);
+  border: 1px solid var(--color-border-input); border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3); font: var(--text-base) var(--font-sans);
+}
+.memory-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.memory-item {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.memory-item .memory-main { min-width: 0; }
+.memory-item .memory-text { overflow-wrap: anywhere; }
+.memory-item .memory-kind { color: var(--color-text-muted); font: var(--text-xs) var(--font-sans); }
+.memory-item .memory-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
+.memory-item.is-superseded { opacity: .62; }
+.memory-item.is-superseded .memory-text { text-decoration: line-through; }
+.memory-chain {
+  margin: var(--space-1) 0 0; padding-left: var(--space-4);
+  color: var(--color-text-muted); font: var(--text-sm) var(--font-sans);
+}
+.field textarea {
+  background: var(--color-bg); color: var(--color-text);
+  border: 1px solid var(--color-border-input); border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3); font: var(--text-base) var(--font-sans);
+  resize: vertical;
+}
+
 /* --- floating widget button (S01 entry) --- */
 .fab {
   position: fixed; right: var(--space-6); bottom: var(--space-6);

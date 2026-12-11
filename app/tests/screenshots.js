@@ -17,7 +17,7 @@ const path = require('path');
 
   await page.goto('http://127.0.0.1:8765/', { waitUntil: 'networkidle' });
 
-  const views = ['chat', 'planner', 'finance-personal', 'brain', 'voice'];
+  const views = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory'];
   for (const view of views) {
     try {
       await page.locator(`#nav .nav-item[data-view="${view}"]`).first().click();

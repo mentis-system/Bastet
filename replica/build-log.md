@@ -2,6 +2,29 @@
 
 One line per screen/step. Format: ID · date · status · what is missing · harder than expected.
 
+- S10 MEMORY + SOUL (F05) · 2026-12-11 · done (first pass) ·
+  core/state.py: memory_notes table (id/text/kind/source/supersedes_id/
+  created_at/updated_at) with add/list/delete, supersede chain
+  (memory_chain) and counts (total vs current); core/server.py: WS
+  memory/memory-add/memory-delete/memory-soul, chat intents «запомни …»
+  and «как менялось …», memory snapshot in hello, REST POST
+  /api/test/clear (test-only: wipes memory/chat/events/money + soul and
+  constitution, answers with the fresh snapshot and broadcasts it to every
+  client) — e2e isolates through it instead of the WS memory-clear message.
+  UI: memory screen with notes list, supersede chain rendering (old note
+  stays visible struck-through), search, kind filter, soul + constitution
+  card. Checks: smoke_test.py PASS (incl. new REST clear coverage),
+  app/check_ui.py OK, app/tests/ui.spec.js 5/5 PASS and stable
+  (--repeat-each=3 → 15/15 PASS). Harder than expected: two real flaky
+  causes — page.goto racing the WebSocket handshake (ERR_ABORTED /
+  ERR_CONNECTION_REFUSED) and a sequential broadcast() in server.py where
+  one half-open socket delayed every live client by its 5 s timeout
+  (now asyncio.gather). Also: the memory form submit rides the WebSocket,
+  there is no REST endpoint for notes, so the test waits for the broadcast
+  (list content / empty #soulStatus), never for a network response. The
+  snapshot deliberately keeps superseded notes (the screen draws the
+  chain); only counts.current excludes them.
+
 - SHELL+S01/S02/S03 · 2026-12-09 · partial (vertical slice F01+F02 done) ·
   app shell with routing (chat/brain/stub views), widget orb states
   (idle/listening/thinking/speaking), text chat over WebSocket to core,

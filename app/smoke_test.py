@@ -3,7 +3,7 @@
 Starts the core server on a test port, connects a WS client, sends a
 message, asserts the full state sequence arrives (user -> thinking ->
 speaking -> reply -> idle), then checks the voice providers/statuses,
-voice-select + heard round-trips, and fetches the UI over HTTP.
+voice-select + heard round-trips, memory CRUD/supersede/soul, and fetches the UI over HTTP.
 Exit code 0 = PASS.
 """
 
@@ -12,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import tempfile
 import urllib.request
+from pathlib import Path
 
 sys.path.insert(0, "C:\\Bastet_comercia\\app")
 
@@ -31,6 +33,14 @@ async def _wait_planner(ws, tries: int = 8) -> dict:
     raise AssertionError("no planner broadcast received")
 
 
+async def _wait_memory(ws, tries: int = 8) -> dict:
+    for _ in range(tries):
+        m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+        if m.get("type") == "memory":
+            return m
+    raise AssertionError("no memory broadcast received")
+
+
 async def _planner_roundtrip(ws, title: str) -> dict:
     """Add a timed event tomorrow 10:00-11:00 local; expect a planner snap."""
     import datetime as _dt
@@ -44,6 +54,9 @@ async def _planner_roundtrip(ws, title: str) -> dict:
 
 async def main() -> int:
     srv_mod.PORT = TEST_PORT
+    # Isolated temp state: smoke must never read/write the owner's real DB
+    # (leftover events there break the planner phases deterministically).
+    srv_mod.STATE_DIR = Path(tempfile.mkdtemp(prefix="bastet-smoke-"))
     core = srv_mod.Core()
 
     async def handler(ws):
@@ -280,6 +293,120 @@ async def main() -> int:
                     break
             assert err_text, "expected error for bad amount"
             print("money bad amount -> error: OK", flush=True)
+
+            # ---- S10 memory & soul (F05) ----
+            assert hello.get("memory") is not None, hello.keys()
+            assert "notes" in hello["memory"] and "counts" in hello["memory"], hello["memory"]
+            print("memory in hello: OK", flush=True)
+
+            # add via WS; snapshot must list the note
+            await ws.send(json.dumps({"type": "memory-add", "note": {
+                "text": "smoke: владелец любит чай с мятой", "kind": "preference"}}))
+            msnap = await _wait_memory(ws)
+            texts = {n["text"] for n in msnap["notes"]}
+            assert "smoke: владелец любит чай с мятой" in texts, texts
+            note1 = next(n for n in msnap["notes"]
+                         if n["text"] == "smoke: владелец любит чай с мятой")
+            assert msnap["counts"]["total"] >= 1, msnap["counts"]
+            print("memory add: OK", flush=True)
+
+            # chat command: запомни ... (source=chat)
+            await ws.send(json.dumps({"type": "say",
+                                      "text": "запомни: дым-тест из чата"}))
+            seen, reply_text = [], ""
+            for _ in range(10):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                seen.append(m.get("type"))
+                if m.get("type") == "reply":
+                    reply_text = m["message"]["text"]
+                if m.get("type") == "state" and m.get("state") == "idle" and reply_text:
+                    break
+            assert "Запомнила" in reply_text and "дым-тест из чата" in reply_text, reply_text
+            print("chat запомни: OK", flush=True)
+
+            # supersede: correct note1 -> new note pointing at it; chain keeps both
+            await ws.send(json.dumps({"type": "memory-add", "note": {
+                "text": "smoke: владелец любит чай с имбирём",
+                "kind": "preference", "supersedes_id": note1["id"]}}))
+            msnap = await _wait_memory(ws)
+            texts = {n["text"] for n in msnap["notes"]}
+            assert "smoke: владелец любит чай с имбирём" in texts, texts
+            # the corrected note stays in the snapshot (the screen draws the
+            # supersede chain), but it no longer counts as a current note
+            assert note1["text"] in texts, texts
+            assert msnap["counts"]["current"] < msnap["counts"]["total"], msnap["counts"]
+            new_note = next(n for n in msnap["notes"]
+                            if n["text"] == "smoke: владелец любит чай с имбирём")
+            assert new_note["supersedes_id"] == note1["id"], new_note
+            chain_ids = [c["id"] for c in core.state.memory_chain(new_note["id"])]
+            assert chain_ids == [note1["id"], new_note["id"]], chain_ids
+            print("memory supersede + chain: OK", flush=True)
+
+            # история в чате: chain shown
+            await ws.send(json.dumps({"type": "say",
+                                      "text": "как менялось про чай"}))
+            reply_text = ""
+            for _ in range(10):
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+                if m.get("type") == "reply":
+                    reply_text = m["message"]["text"]
+                if m.get("type") == "state" and m.get("state") == "idle" and reply_text:
+                    break
+            assert "Как менялось" in reply_text, reply_text
+            print("chat как менялось: OK", flush=True)
+
+            # search (casefold, Cyrillic) + kind filter via WS memory request
+            await ws.send(json.dumps({"type": "memory", "search": "чай"}))
+            msnap = await _wait_memory(ws)
+            assert all("чай" in n["text"].casefold() for n in msnap["notes"]), msnap["notes"]
+            assert any("чай" in n["text"].casefold() for n in msnap["notes"]), msnap["notes"]
+            print("memory search чай: OK", flush=True)
+
+            # soul + constitution round-trip
+            await ws.send(json.dumps({"type": "memory-soul", "soul": {
+                "soul": "smoke-soul: тёплая и спокойная",
+                "constitution": "smoke-constitution: не выдумывать"}}))
+            msnap = await _wait_memory(ws)
+            assert msnap.get("soul") == "smoke-soul: тёплая и спокойная", msnap
+            assert msnap.get("constitution") == "smoke-constitution: не выдумывать", msnap
+            ctx = core.memory_context_text()
+            assert "smoke-soul" in ctx and "smoke-constitution" in ctx and "чай с имбирём" in ctx, ctx
+            print("soul/constitution + context: OK", flush=True)
+
+            # cleanup smoke rows (new note, old note, chat note)
+            for nid in (new_note["id"], note1["id"]):
+                await ws.send(json.dumps({"type": "memory-delete", "id": nid}))
+                await _wait_memory(ws)
+            await ws.send(json.dumps({"type": "memory", "search": "дым-тест"}))
+            msnap = await _wait_memory(ws)
+            for n in msnap["notes"]:
+                await ws.send(json.dumps({"type": "memory-delete", "id": n["id"]}))
+                await _wait_memory(ws)
+            print("memory cleanup: OK", flush=True)
+
+            # REST test-clear endpoint: wipes the tables, answers with the
+            # fresh snapshot and broadcasts it to every connected client.
+            await ws.send(json.dumps({"type": "memory-add", "note": {
+                "text": "smoke: запись перед очисткой", "kind": "fact"}}))
+            msnap = await _wait_memory(ws)
+            assert any(n["text"] == "smoke: запись перед очисткой"
+                       for n in msnap["notes"]), msnap["notes"]
+
+            def clear_now() -> tuple[int, dict]:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{TEST_PORT}/api/test/clear", data=b"",
+                    method="POST")
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read().decode("utf-8"))
+
+            status, payload = await asyncio.to_thread(clear_now)
+            assert status == 200, status
+            assert payload.get("ok") is True, payload
+            assert payload.get("notes") == [], payload
+            msnap = await _wait_memory(ws)  # broadcast of the cleared snapshot
+            assert msnap["notes"] == [], msnap["notes"]
+            assert msnap.get("soul") == "" and msnap.get("constitution") == "", msnap
+            print("REST /api/test/clear: OK", flush=True)
 
     print("SMOKE PASS", flush=True)
     return 0

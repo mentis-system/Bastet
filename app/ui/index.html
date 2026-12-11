@@ -57,7 +57,7 @@
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Идеи Бастет">Идеи Бастет</button>
 
       <span class="nav-group-title">Знания</span>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Память и душа">Память и душа</button>
+      <button type="button" class="nav-item" data-view="memory">Память и душа</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Папка">Папка</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Обучение">Обучение</button>
 
@@ -262,6 +262,76 @@
           <button type="button" class="btn btn-ghost" id="voiceTestSpeakBtn">🔊 Прочитать тест</button>
         </div>
         <p class="mic-status muted" id="voiceTestStatus" role="status"></p>
+      </div>
+    </section>
+
+    <!-- S10 память и душа (F05): заметки с историей, душа и конституция -->
+    <section class="view" id="view-memory" aria-label="Память и душа">
+      <p class="view-lead">Что Бастет помнит о вас, дневник изменений, душа и конституция.
+      Записи не правятся задним числом: исправление — новая запись, старая остаётся в истории.
+      В диалоге работает: «запомни …» и «что помнишь / как менялось».</p>
+
+      <div class="card">
+        <div class="planner-head">
+          <h3 class="card-title">Что помнит</h3>
+          <p class="muted" id="memoryCounts"></p>
+        </div>
+        <div class="memory-tools">
+          <label class="visually-hidden" for="memorySearch">Поиск по памяти</label>
+          <input id="memorySearch" type="search" placeholder="Поиск по записям…" autocomplete="off">
+          <div class="period-tabs" aria-label="Вид записей памяти">
+            <button type="button" class="btn btn-primary btn-sm is-active" data-memory-kind="all">Все</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-memory-kind="fact">Факты</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-memory-kind="preference">Предпочтения</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-memory-kind="context">Контекст</button>
+          </div>
+        </div>
+        <p class="muted" id="memorySupersededNote" hidden>Старую запись supersede-цепочка не удаляет — она остаётся в истории ниже.</p>
+        <div id="memoryList" class="memory-list"><p class="muted">Память пуста. Скажите «запомни …» в диалоге или запишите форму ниже.</p></div>
+      </div>
+
+      <div class="card config-card">
+        <h3 class="card-title">Новая запись памяти</h3>
+        <form id="memoryForm">
+          <div class="field">
+            <label for="memoryKind">Вид</label>
+            <select id="memoryKind">
+              <option value="fact">Факт</option>
+              <option value="preference">Предпочтение</option>
+              <option value="context">Контекст</option>
+            </select>
+            <label for="memoryText">Что запомнить</label>
+            <textarea id="memoryText" rows="3" maxlength="1000"
+                      placeholder="Например: владелец работает из дома по вторникам"></textarea>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Запомнить</button>
+            <button type="button" class="btn btn-ghost" id="memoryCancelEditBtn" hidden>Отмена исправления</button>
+          </div>
+          <p class="form-error" id="memoryError" role="alert" hidden></p>
+          <p class="muted" id="memoryStatus" role="status"></p>
+        </form>
+      </div>
+
+      <div class="card config-card">
+        <h3 class="card-title">Душа и конституция</h3>
+        <p class="muted">Душа — характер и тон Бастет. Конституция — правила, которым она следует всегда.
+        Оба текста Бастет учитывает в каждом ответе. Сохраняются на этом устройстве.</p>
+        <form id="soulForm">
+          <div class="field">
+            <label for="soulText">Душа</label>
+            <textarea id="soulText" rows="4" maxlength="4000"
+                      placeholder="Например: тёплая, спокойная, говорит просто и без канцелярита"></textarea>
+            <label for="constitutionText">Конституция</label>
+            <textarea id="constitutionText" rows="5" maxlength="4000"
+                      placeholder="Например: никогда не выдумывать факты; если не знает — честно сказать"></textarea>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Сохранить душу и конституцию</button>
+          </div>
+          <p class="form-error" id="soulError" role="alert" hidden></p>
+          <p class="muted" id="soulStatus" role="status"></p>
+        </form>
       </div>
     </section>
 

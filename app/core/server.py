@@ -7,6 +7,7 @@ Vertical slice (F01+F02):
 - POST /api/brain/select   {provider, config}  -> choose brain source
 - POST /api/brain/probe    {}                  -> statuses of all providers
 - POST /api/chat/clear     {}                  -> clear history
+- WS (S10/F05)           -> memory/memory-add/memory-delete/memory-soul
 
 Run:  python -m core.server   (from app/ directory, venv activated)
 """
@@ -41,6 +42,17 @@ SUPPORTED_CURRENCIES = (
     "USD", "EUR", "GBP", "CHF", "PLN", "CZK", "HUF", "SEK", "NOK", "DKK",
     "AED", "TRY", "UAH", "KZT", "RUB",
 )
+
+# Memory (S10/F05): kinds mirror schema.sql memory_notes. Soul and
+# constitution are free-text settings the owner edits on the screen;
+# both ride along in the brain system context.
+MEMORY_KINDS = ("fact", "preference", "context")
+MEMORY_KIND_LABELS = {"fact": "Факт", "preference": "Предпочтение",
+                      "context": "Контекст"}
+MEMORY_SOURCE_LABELS = {"voice": "голосом", "chat": "из чата",
+                        "manual": "вручную"}
+SOUL_SETTING, CONSTITUTION_SETTING = "soul_text", "constitution_text"
+MEMORY_TEXT_MAX = 1000
 
 
 class Core:
@@ -309,27 +321,191 @@ class Core:
                                    note, occurred.isoformat())
         return {"ok": True, "record": rec}
 
+    # --- S10 memory & soul (F05) ---------------------------------------------
+    def _memory_snapshot(self, kind: str | None = None, search: str = "") -> dict:
+        # Include superseded notes so client can render the supersede chain/history
+        notes = self.state.list_memory(kind=kind, search=search, include_superseded=True)
+        return {
+            "notes": notes,
+            "counts": self.state.memory_counts(),
+            "soul": self.state.get_setting(SOUL_SETTING, ""),
+            "constitution": self.state.get_setting(CONSTITUTION_SETTING, ""),
+        }
+
+    def add_memory_request(self, data: dict, default_source: str = "manual") -> dict:
+        text = str(data.get("text", "")).strip()
+        if not text:
+            return {"ok": False, "error": "Пустая запись — напишите, что запомнить"}
+        if len(text) > MEMORY_TEXT_MAX:
+            return {"ok": False,
+                    "error": f"Запись длиннее {MEMORY_TEXT_MAX} символов"}
+        kind = str(data.get("kind") or "fact").strip().lower()
+        if kind not in MEMORY_KINDS:
+            kind = "fact"
+        source = data.get("source") if data.get("source") in (
+            "voice", "chat", "manual") else default_source
+        supersedes_id = data.get("supersedes_id") or None
+        note = self.state.add_memory(text, kind, source, supersedes_id)
+        snap = self._memory_snapshot()
+        return {"ok": True, "note": note, **snap}
+
+    def delete_memory_request(self, note_id: str) -> dict:
+        if not self.state.delete_memory(note_id or ""):
+            return {"ok": False, "error": "Запись памяти не найдена"}
+        return {"ok": True, **self._memory_snapshot()}
+
+    def clear_memory_request(self) -> dict:
+        """Test-only: clear all memory notes and soul/constitution."""
+        with self.state._lock, self.state._connect() as conn:
+            conn.execute("DELETE FROM memory_notes")
+            conn.execute(
+                "DELETE FROM settings WHERE key IN (?, ?)",
+                (SOUL_SETTING, CONSTITUTION_SETTING),
+            )
+        return {"ok": True, **self._memory_snapshot()}
+
+    # --- test support ---------------------------------------------------------
+    def clear_all_test_data(self) -> dict:
+        """Test-only: clear all user data (memory, chat, events, money, settings)."""
+        with self.state._lock, self.state._connect() as conn:
+            conn.execute("DELETE FROM memory_notes")
+            conn.execute("DELETE FROM chat_messages")
+            conn.execute("DELETE FROM events")
+            conn.execute("DELETE FROM money_records")
+            conn.execute(
+                "DELETE FROM settings WHERE key IN (?, ?)",
+                (SOUL_SETTING, CONSTITUTION_SETTING),
+            )
+        return {"ok": True, **self._memory_snapshot()}
+
+    def set_soul_request(self, data: dict) -> dict:
+        soul = str(data.get("soul", "")).strip()
+        constitution = str(data.get("constitution", "")).strip()
+        if len(soul) > 4000 or len(constitution) > 4000:
+            return {"ok": False, "error": "Текст длиннее 4000 символов"}
+        self.state.set_setting(SOUL_SETTING, soul)
+        self.state.set_setting(CONSTITUTION_SETTING, constitution)
+        return {"ok": True, **self._memory_snapshot()}
+
+    def memory_context_text(self) -> str:
+        """System-context block for the brain: constitution, soul, notes."""
+        parts: list[str] = []
+        constitution = self.state.get_setting(CONSTITUTION_SETTING, "").strip()
+        if constitution:
+            parts.append("Конституция (правила, которыми ты живёшь):\n" + constitution)
+        soul = self.state.get_setting(SOUL_SETTING, "").strip()
+        if soul:
+            parts.append("Душа (твой характер и тон):\n" + soul)
+        notes = self.state.active_memory_context(limit=40)
+        if notes:
+            lines = "\n".join(
+                "- " + (MEMORY_KIND_LABELS.get(n["kind"], n["kind"]) + ": ")
+                + (n["text"] or "") for n in notes)
+            parts.append("Что ты помнишь о владельце (актуальное):\n" + lines)
+        return "\n\n".join(parts).strip()
+
+    @staticmethod
+    def _memory_intent(text: str) -> tuple[str, str] | None:
+        """Chat commands (F05): ('remember', text) | ('history', query)."""
+        low = text.strip().lower()
+        for prefix in ("запомни:", "запомни,", "запомни "):
+            if low.startswith(prefix):
+                return "remember", text.strip()[len(prefix):].strip()
+        if low.startswith(("что помнишь", "что ты помнишь", "как менялось",
+                           "покажи память", "покажи, что помнишь")):
+            query = low
+            for marker in ("про ", "о ", "об "):
+                idx = query.rfind(marker)
+                if idx > 0:
+                    tail = query[idx + len(marker):].strip().rstrip("?.! ")
+                    if tail and len(tail) <= 80:
+                        return "history", tail
+                    break
+            return "history", ""
+        return None
+
+    def recent_memory_text(self, query: str = "", limit: int = 8) -> str:
+        notes = self.state.list_memory(search=query, limit=limit)
+        if not notes:
+            return "Я пока ничего не помню" + (f" про «{query}»." if query else ".")
+        lines = []
+        for n in notes:
+            when = datetime.fromtimestamp(
+                n["updated_at"]).strftime("%d.%m.%Y")
+            lines.append(f"- {when}: {n['text']}")
+        head = (f"Помню про «{query}»: " if query else "Помню сейчас:\n")
+        return head + "\n".join(lines)
+
+    def memory_history_text(self, query: str = "", limit: int = 6) -> str:
+        notes = self.state.list_memory(search=query, limit=limit)
+        if not notes:
+            return ("Ничего про это не помню — спросите «запомни …», "
+                    "и я запишу.")
+        blocks = []
+        for n in notes:
+            chain = self.state.memory_chain(n["id"])
+            if len(chain) <= 1:
+                blocks.append(f"«{n['text']}» — изменений не было.")
+            else:
+                steps = " → ".join(
+                    "«" + c["text"] + "» (" + datetime.fromtimestamp(
+                        c["created_at"]).strftime("%d.%m.%Y") + ")"
+                    for c in chain)
+                blocks.append("Как менялось: " + steps)
+        return "\n".join(blocks)
+
     async def broadcast(self, payload: dict) -> None:
         if not self.clients:
             return
         msg = json.dumps(payload, ensure_ascii=False)
         dead = set()
-        for ws in list(self.clients):
+
+        async def send_one(client) -> None:
             try:
-                await ws.send(msg)
+                # A half-open client (closed tab, crashed probe) must not
+                # starve everyone else: bound each send in time.
+                await asyncio.wait_for(client.send(msg), timeout=5)
             except Exception:
-                dead.add(ws)
+                dead.add(client)
+
+        # Send to every client concurrently: one stalled socket must not
+        # delay the live ones by its timeout (that showed up as flaky
+        # UI state in e2e runs).
+        await asyncio.gather(*(send_one(c) for c in list(self.clients)))
         self.clients -= dead
 
     async def handle_user_text(self, text: str, source: str = "text") -> None:
         text = (text or "").strip()
         msg = self.state.add_message("user", text, None)
         await self.broadcast({"type": "user", "message": msg, "source": source})
+        intent = self._memory_intent(text)
+        if intent is not None:
+            kind, payload = intent
+            if kind == "remember":
+                src = "voice" if source == "voice" else "chat"
+                res = self.add_memory_request({"text": payload}, default_source=src)
+                answer = ("Запомнила: " + payload if res.get("ok")
+                          else res.get("error", "Не смогла запомнить"))
+            else:
+                answer = self.memory_history_text(payload)
+            saved = self.state.add_message("assistant", answer,
+                                           self.active_id)
+            await self.broadcast({"type": "state", "state": "speaking"})
+            await self.broadcast({"type": "reply", "message": saved,
+                                  "model": None,
+                                  "provider": self.active_id,
+                                  "voice": self.active_voice_id,
+                                  "speak": self.active_voice_id != "none"})
+            await self.broadcast({"type": "state", "state": "idle"})
+            return
         await self.broadcast({"type": "state", "state": "thinking"})
         brain = self.brains.get(self.active_id, self.brains["echo"])
         history = [{"role": m["role"], "content": m["text"]}
                    for m in self.state.history(10) if m["id"] != msg["id"]
                    and m["role"] in ("user", "assistant")]
+        ctx = self.memory_context_text()
+        if ctx:
+            history = [{"role": "system", "content": ctx}] + history
         reply = await asyncio.to_thread(brain.reply, text, history)
         if reply.error:
             await self.broadcast({"type": "error", "text": reply.error, "provider": reply.provider})
@@ -353,6 +529,7 @@ class Core:
                 "brain_presets": BYOK_PRESETS,
                 "voice": self.voice_statuses(),
                 "planner": self.planner_snapshot(),
+                "memory": self._memory_snapshot(),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -474,6 +651,48 @@ class Core:
                     else:
                         await ws.send(json.dumps({"type": "error",
                                                   "text": "Запись не найдена"}, ensure_ascii=False))
+                elif kind == "memory":
+                    snap = await asyncio.to_thread(
+                        self._memory_snapshot,
+                        data.get("kind"),
+                        str(data.get("search") or ""))
+                    await ws.send(json.dumps({"type": "memory", **snap},
+                                             ensure_ascii=False))
+                elif kind == "memory-add":
+                    res = await asyncio.to_thread(
+                        self.add_memory_request, data.get("note") or {})
+                    if res.get("ok"):
+                        await self.broadcast({"type": "memory", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка памяти")},
+                                                 ensure_ascii=False))
+                elif kind == "memory-delete":
+                    res = await asyncio.to_thread(
+                        self.delete_memory_request, data.get("id", ""))
+                    if res.get("ok"):
+                        await self.broadcast({"type": "memory", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Запись не найдена")},
+                                                 ensure_ascii=False))
+                elif kind == "memory-soul":
+                    res = await asyncio.to_thread(
+                        self.set_soul_request, data.get("soul") or {})
+                    if res.get("ok"):
+                        await self.broadcast({"type": "memory", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка души")},
+                                                 ensure_ascii=False))
+                elif kind == "memory-clear":
+                    res = await asyncio.to_thread(self.clear_memory_request)
+                    if res.get("ok"):
+                        await self.broadcast({"type": "memory", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка очистки")},
+                                                 ensure_ascii=False))
         except Exception:
             pass
         finally:
@@ -511,6 +730,12 @@ async def http_handler(core: Core, request) -> Response:
     path, _qs = _parse_query(request.path)
     if path.startswith("/ws") or path == "/core/stream":
         return None  # let websockets upgrade
+    if path == "/api/test/clear" and request.method == "POST":
+        res = core.clear_all_test_data()
+        if res.get("ok"):
+            await core.broadcast({"type": "memory", **res})
+        body = json.dumps(res, ensure_ascii=False).encode("utf-8")
+        return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
     return _static_response(core, path)
 
 

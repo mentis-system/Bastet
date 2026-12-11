@@ -2,8 +2,9 @@
 
 Same logical schema as replica/schema.sql (Postgres on the customer
 server): settings (chosen brain provider + per-provider config), chat
-history, and - since S05 (replica-build) - calendar events and money
-records. Full entity store arrives with replica-backend.
+history, calendar events and money records (S05), memory notes with
+supersede chains (S10/F05). Full entity store arrives with
+replica-backend.
 """
 
 from __future__ import annotations
@@ -66,8 +67,21 @@ class State:
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS memory_notes (
+                    id TEXT PRIMARY KEY,
+                    text TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'fact'
+                        CHECK (kind IN ('fact','preference','context')),
+                    source TEXT NOT NULL DEFAULT 'manual'
+                        CHECK (source IN ('voice','chat','manual')),
+                    supersedes_id TEXT REFERENCES memory_notes(id) ON DELETE SET NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at);
                 CREATE INDEX IF NOT EXISTS idx_money_date ON money_records(occurred_on DESC);
+                CREATE INDEX IF NOT EXISTS idx_memory_updated ON memory_notes(updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_memory_supersedes ON memory_notes(supersedes_id);
                 """
             )
 
@@ -279,3 +293,93 @@ class State:
         totals["balance_minor"] = totals["income"] - totals["expense"]
         totals["currencies"] = sorted(totals["by_currency"].keys())
         return totals
+
+    # --- memory notes (S10/F05) ---------------------------------------------
+    # Notes are never edited in place: a correction is a NEW note whose
+    # supersedes_id points at the old one, so the change history ("как
+    # менялось", F05) stays intact. A note is "current" while no other
+    # note supersedes it.
+    def add_memory(self, text: str, kind: str = "fact", source: str = "manual",
+                   supersedes_id: str | None = None) -> dict:
+        note = {
+            "id": str(uuid.uuid4()),
+            "text": text,
+            "kind": kind,
+            "source": source,
+            "supersedes_id": supersedes_id,
+        }
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO memory_notes(id, text, kind, source, "
+                "supersedes_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (note["id"], text, kind, source, supersedes_id, now, now),
+            )
+        return dict(note, created_at=now, updated_at=now)
+
+    def list_memory(self, kind: str | None = None, search: str = "",
+                    include_superseded: bool = False, limit: int = 200) -> list[dict]:
+        clause = ""
+        params: list = []
+        if kind in ("fact", "preference", "context"):
+            clause += " AND kind = ?"
+            params.append(kind)
+        if not include_superseded:
+            clause += (" AND NOT EXISTS (SELECT 1 FROM memory_notes n2 "
+                       "WHERE n2.supersedes_id = memory_notes.id)")
+        params.append(limit)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, text, kind, source, supersedes_id, "
+                "created_at, updated_at FROM memory_notes "
+                "WHERE 1=1" + clause + " "
+                "ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+        notes = [dict(r) for r in rows]
+        needle = (search or "").strip().casefold()
+        if needle:
+            notes = [n for n in notes if needle in (n["text"] or "").casefold()]
+        return notes
+
+    def memory_chain(self, note_id: str) -> list[dict]:
+        """Full supersede chain ending at note_id, oldest first."""
+        with self._lock, self._connect() as conn:
+            by_id = {r["id"]: dict(r) for r in conn.execute(
+                "SELECT id, text, kind, source, supersedes_id, "
+                "created_at, updated_at FROM memory_notes").fetchall()}
+        chain: list[dict] = []
+        seen: set[str] = set()
+        cur = by_id.get(note_id)
+        while cur and cur["id"] not in seen:
+            seen.add(cur["id"])
+            chain.append(cur)
+            cur = by_id.get(cur["supersedes_id"] or "")
+        return list(reversed(chain))
+
+    def delete_memory(self, note_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM memory_notes WHERE id = ?",
+                               (note_id,))
+            return cur.rowcount > 0
+
+    def memory_counts(self) -> dict:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT kind, COUNT(*) AS n FROM memory_notes GROUP BY kind"
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS n FROM memory_notes").fetchone()["n"]
+            current = conn.execute(
+                "SELECT COUNT(*) AS n FROM memory_notes "
+                "WHERE NOT EXISTS (SELECT 1 FROM memory_notes n2 "
+                "WHERE n2.supersedes_id = memory_notes.id)").fetchone()["n"]
+        counts = {"total": int(total or 0), "current": int(current or 0)}
+        for r in rows:
+            counts[r["kind"]] = int(r["n"] or 0)
+        return counts
+
+    def active_memory_context(self, limit: int = 40) -> list[dict]:
+        """Current notes for the brain system context, newest first."""
+        return self.list_memory(limit=limit)
