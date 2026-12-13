@@ -495,7 +495,6 @@ function renderCalendar() {
       (outside ? " is-outside" : "") +
       (key === todayStr ? " is-today" : "") +
       (key === selectedDay ? " is-selected" : "");
-    btn.setAttribute("role", "gridcell");
     btn.dataset.day = key;
     btn.setAttribute("aria-label", fmtDayRu(key) + (dayEvents.length ? ", дел: " + dayEvents.length : ""));
     const dayNum = document.createElement("span");
@@ -670,6 +669,16 @@ function renderMoney() {
     row.append(left, del);
     els.moneyList.appendChild(row);
   });
+}
+
+// The core sends a conflicting event twice: as a broadcast "planner-pending"
+// and as a direct "event-ok" reply — add the card to the list only once.
+function addPendingItem(p) {
+  if (!p || !plannerData) return;
+  plannerData.pending = plannerData.pending || [];
+  if (plannerData.pending.some((item) => item && item.id === p.id)) return;
+  plannerData.pending.push(p);
+  renderPending();
 }
 
 function renderPending() {
@@ -1468,20 +1477,12 @@ function handleServerMessage(data) {
       els.moneyStatus.textContent = "";
       break;
     case "planner-pending":
-      if (plannerData) {
-        plannerData.pending = plannerData.pending || [];
-        if (data.pending) plannerData.pending.push(data.pending);
-        renderPending();
-      }
+      addPendingItem(data.pending);
       els.eventStatus.textContent = "Событие пересекается с существующим — нужно подтверждение ниже.";
       break;
     case "event-ok":
       if (data.pending) {
-        if (plannerData) {
-          plannerData.pending = plannerData.pending || [];
-          plannerData.pending.push(data.pending);
-          renderPending();
-        }
+        addPendingItem(data.pending);
         els.eventStatus.textContent = "Нужно подтверждение: нажмите «Да, записать» или «Нет».";
       }
       break;

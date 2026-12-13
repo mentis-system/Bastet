@@ -6,12 +6,12 @@ Vendor subscription cloud brain (no key knowledge needed),business,must,no,no,ou
 Self-installed local AI by capable customer,business,must,no,no,client installs runtime himself; we give wizard and supported list
 Paid specialist setup service (local AI/server),business,could,no,no,white-glove onboarding for a fee
 First-run wizard finds server/model,setup,must,yes,no,LAN discovery on own network
-Risky actions ask Yes before doing,safety,must,yes,no,
+Risky actions ask Yes before doing,safety,must,yes,partial,"подтверждение владельца есть для пересекающихся событий (F04) и для шага задачи (F08); единого мастера подтверждений для всех рискованных действий пока нет"
 Calendar month/list and voice add with confirmation,calendar,must,yes,partial,manual month grid + day list + add with overlap conflict warning and pending confirm card + undo; voice add by phrase pending brain parsing
 Money income/expense/balance/categories/graph by period,money,must,yes,partial,"income/expense/plan records with amounts in minor units of their own currency (USD/EUR first + GBP/CHF/PLN/CZK/HUF/SEK/NOK/DKK/AED/TRY/UAH/KZT/RUB), period tabs (day/week/month/year), currency filter tabs, per-currency totals/balance (never cross-summed), category totals and bars, European amount format 1.234,56; budgets as plans = 'plan' kind"
 Memory notes with change history,memory,must,yes,partial,"notes with supersede chain (a correction keeps the old record visible), search and kind filter, soul and constitution, only current notes feed the brain context"
 Reminders alarms timers clocks,reminders,must,yes,partial,"reminder / alarm / timer in one table, scheduler ticks every second and broadcasts the firing, repeat daily or weekly, chat phrases 'напомни … через 10 минут' / 'в 18:30' / 'будильник на 7:00'; world clocks not yet"
-Background big tasks with plan steps and journal,tasks,must,yes,no,step map N of M; waiting-confirm state
+Background big tasks with plan steps and journal,tasks,must,yes,yes,"план из шагов, карта N из M, журнал, результаты и файлы результата; шаг требует «Да» владельца; стоп/отказ обрабатываются; проверено e2e + smoke (F08)"
 Widget with avatar states and hide,ui,must,yes,partial,shell widget with orb states (idle/listening/thinking/speaking) + FAB entry + voice panel (active ears/voice, speak toggle, stop); voice-driven listening state works in browser loop
 Studio settings with search and feature toggles,ui,must,yes,no,
 Characters team with own voices and speed,characters,must,yes,no,own names/voices/images only

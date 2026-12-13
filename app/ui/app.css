@@ -10,6 +10,11 @@ body {
   font: var(--text-base) var(--font-sans);
 }
 
+/* Links: the browser default blue fails the 4.5:1 contrast check on the dark
+   surface — use the accent token instead. */
+a { color: var(--color-accent-strong); }
+a:hover { text-decoration: underline; }
+
 .visually-hidden {
   position: absolute; width: 1px; height: 1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
@@ -92,6 +97,9 @@ body {
 
 /* --- widget (S01) --- */
 .chat-layout { display: grid; grid-template-columns: 300px 1fr; gap: var(--space-6); align-items: start; }
+/* колонки сетки по умолчанию не сжимаются меньше своего содержимого —
+   на узком экране это давало горизонтальную прокрутку вместо переноса */
+.chat-layout > * { min-width: 0; }
 .widget { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
 .orb {
   width: 120px; height: 120px; border-radius: var(--radius-pill);
@@ -191,7 +199,7 @@ body {
   border: 1px solid var(--color-border); border-radius: var(--radius-md);
   font: var(--text-base) var(--font-sans);
 }
-.cal-cell.is-outside { opacity: .35; }
+.cal-cell.is-outside { color: var(--color-text-muted); }
 .cal-cell.is-today { border-color: var(--color-accent); }
 .cal-cell.is-selected { background: var(--color-surface-2); border-color: var(--color-accent-strong); }
 .cal-cell .cal-day { display: block; font: var(--text-sm) var(--font-sans); }
@@ -213,7 +221,7 @@ body {
 .money-bar { display: flex; align-items: center; gap: var(--space-2); font: var(--text-sm) var(--font-sans); color: var(--color-text-muted); }
 .money-bar .bar-track { flex: 1; height: 8px; background: var(--color-surface-2); border-radius: var(--radius-pill); overflow: hidden; }
 .money-bar .bar-fill { height: 100%; background: var(--color-accent); }
-.period-tabs { display: flex; gap: var(--space-1); }
+.period-tabs { display: flex; gap: var(--space-1); flex-wrap: wrap; }
 .pending-card { border-color: var(--color-warning); }
 
 /* --- voice & hearing settings + money currency filter --- */

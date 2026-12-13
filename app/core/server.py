@@ -1286,10 +1286,16 @@ async def http_handler(core: Core, request) -> Response:
             return Response(200, "OK", Headers([("Content-Type", ctype)]), data)
     if path == "/api/test/clear" and request.method == "POST":
         res = core.clear_all_test_data()
+        # Pending events live in RAM (they are not confirmed yet), so the
+        # database wipe does not touch them — drop them here, otherwise a
+        # leftover card from an earlier run sticks to the planner screen.
+        core.pending_events.clear()
         if res.get("ok"):
             await core.broadcast({"type": "memory", **core._memory_snapshot()})
             await core.broadcast({"type": "reminders", **core._reminder_snapshot()})
             await core.broadcast({"type": "tasks", **core._task_snapshot()})
+            snap = await asyncio.to_thread(core.planner_snapshot)
+            await core.broadcast({"type": "planner", **snap})
         body = json.dumps(res, ensure_ascii=False).encode("utf-8")
         return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
     return _static_response(core, path)

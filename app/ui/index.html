@@ -464,7 +464,7 @@
           <form id="newTaskForm">
             <div class="field">
               <label for="newTaskGoal">Цель задачи</label>
-              <textarea id="newTaskGoal" rows="4" maxlength="2000" placeholder="Например: сделай презентацию про Bastet на 6 слайдов" required></textarea>
+              <textarea id="newTaskGoal" rows="4" maxlength="2000" placeholder="Например: сделай презентацию про Bastet на 6 слайдов"></textarea>
             </div>
             <div class="field">
               <label for="newTaskProject">Путь к проекту (опционально)</label>
@@ -625,7 +625,7 @@
         <div class="cal-weekdays" aria-hidden="true">
           <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
         </div>
-        <div class="cal-grid" id="calGrid" role="grid" aria-label="Сетка месяца"></div>
+        <div class="cal-grid" id="calGrid" role="group" aria-label="Сетка месяца"></div>
 
         <h3 class="subhead" id="dayListTitle">Дела выбранного дня</h3>
         <div id="dayList" class="day-list"><p class="muted">Выберите день в календаре.</p></div>
@@ -664,7 +664,7 @@
       <div class="card">
         <div class="planner-head">
           <h3 class="card-title">Личные финансы</h3>
-          <div class="period-tabs" role="tablist" aria-label="Период денег">
+          <div class="period-tabs" role="group" aria-label="Период денег">
             <button type="button" class="btn btn-ghost btn-sm" data-period="day">День</button>
             <button type="button" class="btn btn-ghost btn-sm" data-period="week">Неделя</button>
             <button type="button" class="btn btn-primary btn-sm is-active" data-period="month">Месяц</button>
@@ -672,7 +672,7 @@
           </div>
         </div>
         <p class="muted" id="moneyPeriodLabel"></p>
-        <div class="currency-filter" id="moneyCurrencyFilter" role="tablist" aria-label="Валюта денег"></div>
+        <div class="currency-filter" id="moneyCurrencyFilter" role="group" aria-label="Валюта денег"></div>
         <p class="muted" id="moneyCurrencyNote"></p>
         <div class="money-totals" id="moneyTotals"></div>
         <div class="money-bars" id="moneyBars" aria-hidden="true"></div>
