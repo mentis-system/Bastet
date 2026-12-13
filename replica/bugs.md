@@ -1,6 +1,6 @@
 # Bugs: Bastet (коммерческий прототип)
 
-Build: 5c787ec + правки этапа 5  Date: 2026-12-13  Окружение: локальный сервер 8765, Chromium (Playwright)
+Build: 5b83de0 (исправления в этом коммите), до правок — 5c787ec  Date: 2026-12-13  Окружение: локальный сервер 8765, Chromium (Playwright)
 
 Все баги найдены и воспроизведены автотестами в `app/tests/flows.spec.js`;
 после каждого фикса тест остаётся в наборе. Открытых S1/S2 нет.
@@ -24,7 +24,7 @@ Evidence: падение `F01-E4: узкий экран (375px) не ломае�
 скриншот `app/test-results/flows-F01-разговор-F01-E4-.../test-failed-1.png`.
 Suspected cause: колонки CSS-грида не могут сжиматься меньше своего содержимого
 (`min-width: auto` по умолчанию), а ряд вкладок не переносился.
-Status: fixed — `.chat-layout > * { min-width: 0 }` и `.period-tabs { flex-wrap: wrap }` в `app/ui/app.css`.
+Status: fixed in 5b83de0 — `.chat-layout > * { min-width: 0 }` и `.period-tabs { flex-wrap: wrap }` в `app/ui/app.css`.
 
 ### BUG-002: две одинаковые карточки «Записать…?» при пересечении событий
 
@@ -43,7 +43,7 @@ Actual: две одинаковые карточки с кнопками «Да,
 Evidence: падение `F04-H1` — strict mode violation: 2 кнопки «Да, записать».
 Suspected cause: ядро присылает отложенное событие дважды (broadcast `planner-pending`
 и прямой ответ `event-ok`), а интерфейс добавлял карточку в список дважды.
-Status: fixed — в `app/ui/app.js` добавлена функция `addPendingItem()` с проверкой по id.
+Status: fixed in 5b83de0 — в `app/ui/app.js` добавлена функция `addPendingItem()` с проверкой по id.
 
 ### BUG-003: очистка тестовых данных не убирала отложенные события
 
@@ -63,7 +63,7 @@ Evidence: падение `F04-H1` — `#pendingBox` visible сразу посл�
 в `app/test-results/flows-F04-календарь-и-день-.../error-context.md`.
 Suspected cause: отложенные события живут в оперативной памяти ядра (`Core.pending_events`),
 а чистка трогала только таблицы БД.
-Status: fixed — `POST /api/test/clear` теперь чистит `core.pending_events` и рассылает свежий снимок планировщика.
+Status: fixed in 5b83de0 — `POST /api/test/clear` теперь чистит `core.pending_events` и рассылает свежий снимок планировщика.
 
 ### BUG-004: пустая цель задачи не показывала ошибку
 
@@ -82,7 +82,7 @@ Actual: браузер показывал собственную подсказ�
 
 Evidence: падение `F08-E1` — `#newTaskError` пуст и скрыт (`hidden=""`).
 Suspected cause: у поля стоял HTML-атрибут `required`, из-за чего submit не доходил до нашей проверки.
-Status: fixed — `required` убран из `app/ui/index.html`, проверка формы показывает свою ошибку.
+Status: fixed in 5b83de0 — `required` убран из `app/ui/index.html`, проверка формы показывает свою ошибку.
 
 ### BUG-005: нарушения доступности и контраста на «Календаре», «Финансах» и «Задачах»
 
@@ -102,7 +102,7 @@ Actual: `aria-required-children` и `aria-required-parent` (роли `grid`/`gri
 Evidence: падение `G-A11y` — список нарушений в выводе теста.
 Suspected cause: ARIA-разметка календаря и фильтров не соответствует выбранным ролям,
 цвет ссылок не переопределён (браузерный синий), дни соседних месяцев гасились `opacity: .35`.
-Status: fixed — роли заменены на `group` (кнопки без `gridcell`), ссылка получила
+Status: fixed in 5b83de0 — роли заменены на `group` (кнопки без `gridcell`), ссылка получила
 `color: var(--color-accent-strong)`, дни вне месяца используют `--color-text-muted`.
 
 ## «Может быть проблемой» — проверить вручную (не считаем багами)
