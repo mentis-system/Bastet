@@ -42,7 +42,9 @@ ALLOWED_HOSTS = {
 ALLOWED_GITHUB_PATHS = ("mentis-system/", "Jakeschincariol/replica-skill")
 
 # ── правило 3: разрешённые папки для бинарных файлов ────────────────────────
-ALLOWED_BINARY_DIRS = ("replica/clone-screens/",)
+# app/ui/icons/ — собственные иконки приложения, рисуются нашим скриптом
+# tools/make_icons.py по палитре replica/design/tokens.css (чистая комната).
+ALLOWED_BINARY_DIRS = ("replica/clone-screens/", "app/ui/icons/")
 BINARY_EXTS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg",
     ".woff", ".woff2", ".ttf", ".otf", ".eot",

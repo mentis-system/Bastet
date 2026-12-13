@@ -18,7 +18,10 @@ import asyncio
 import json
 import mimetypes
 import re
+import shutil
+import threading
 import time
+import urllib.parse
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -28,13 +31,17 @@ from websockets.datastructures import Headers  # noqa: F401  (re-exported for te
 
 from core.brains import BYOK_PRESETS, ByokBrain, EchoBrain, LocalBrain, SubscriptionBrain
 from core.state import State
+from core.tasks import CONFIRM_TIMEOUT_SECONDS, TaskRunner
 from core.voice import build_voice_providers
+
+import os
 
 APP_DIR = Path(__file__).resolve().parent.parent
 UI_DIR = APP_DIR / "ui"
 STATE_DIR = APP_DIR / "state"
 DESIGN_DIR = APP_DIR.parent / "replica" / "design"
-HOST, PORT = "127.0.0.1", 8765
+HOST = os.getenv("BASTET_HOST", "0.0.0.0")
+PORT = int(os.getenv("BASTET_PORT", "8080"))
 
 # Multi-currency money (F04): amounts are stored per record in minor units
 # of their own currency; different currencies are never summed together.
@@ -65,6 +72,8 @@ REMINDER_REPEAT_LABELS = {"none": "один раз", "daily": "каждый де
                           "weekly": "каждую неделю"}
 REMINDER_TEXT_MAX = 500
 REMINDER_TICK_SECONDS = 1.0
+# Как часто обновляем кэш сетевых проб провайдеров (сек).
+PROVIDER_STATUS_TTL = 30.0
 
 
 class Core:
@@ -77,6 +86,16 @@ class Core:
         # S05: unconfirmed calendar events (voice/manual risky actions queue
         # here until the owner says yes; see F04 in recon).
         self.pending_events: dict[str, dict] = {}
+        # F08: большие задачи работают в фоне. Рабочие папки — под state,
+        # по одной на задачу; подтверждения ждут ответа владельца из UI.
+        self.task_workspace = STATE_DIR / "tasks"
+        self.task_runs: dict[str, asyncio.Task] = {}
+        self.task_confirmations: dict[str, asyncio.Future] = {}
+        # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
+        # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
+        self._provider_probes: list[tuple[str, object]] = []
+        self._provider_probes_at: float = 0.0
+        self._provider_lock = threading.Lock()
 
     def _build_voice(self) -> None:
         cfg = self.state.get_json_setting("voice_config", {})
@@ -100,17 +119,35 @@ class Core:
             "local": LocalBrain(base_url=cfg.get("local_url", "http://127.0.0.1:11434")),
         }
 
-    def provider_statuses(self) -> list[dict]:
+    def provider_statuses(self, force: bool = False) -> list[dict]:
+        """Статусы провайдеров.
+
+        Проба локального рантайма и BYOK ходит по сети и занимает пару
+        секунд. Клиент не должен ждать её: в кэше лежит последний результат
+        (он обновляется фоновой задачей), а сама проба делается только если
+        кэша ещё нет или его явно попросили обновить (force=True).
+        """
+        if not force and self._provider_probes:
+            return self._provider_status_list()
+        with self._provider_lock:
+            if force or not self._provider_probes:
+                probes = []
+                for pid, brain in self.brains.items():
+                    probes.append((pid, brain.status()))
+                self._provider_probes = probes
+                self._provider_probes_at = time.time()
+        return self._provider_status_list()
+
+    def _provider_status_list(self) -> list[dict]:
         out = []
-        for pid, brain in self.brains.items():
-            st = brain.status()
+        for pid, st in self._provider_probes:
             out.append({
                 "id": st.id, "kind": st.kind, "state": st.state,
                 "detail": st.detail, "models": st.models,
                 "active": pid == self.active_id,
                 "preset": st.preset, "preset_label": st.preset_label,
                 "key_set": st.key_set,
-                "url": getattr(brain, "base_url", ""),
+                "url": getattr(self.brains.get(pid), "base_url", ""),
             })
         return out
 
@@ -168,7 +205,8 @@ class Core:
         self.brains = self._build_brains()
         self.active_id = provider_id
         self.state.set_setting("active_brain", provider_id)
-        return {"ok": True, "providers": self.provider_statuses()}
+        # Конфиг мозга изменился — статусы надо опросить заново.
+        return {"ok": True, "providers": self.provider_statuses(force=True)}
 
     # --- S05 calendar + money ----------------------------------------------
     @staticmethod
@@ -422,6 +460,182 @@ class Core:
             return {"ok": False, "error": "Напоминание не найдено"}
         return {"ok": True, **self._reminder_snapshot()}
 
+    # --- tasks (F08) -------------------------------------------------------
+    def _task_snapshot(self, task_id: str | None = None, status: str | None = None) -> dict:
+        if task_id:
+            task = self.state.get_task(task_id)
+            if not task:
+                return {"ok": False, "error": "Задача не найдена"}
+            return {"ok": True, "task": task}
+        tasks = self.state.list_tasks(status=status)
+        return {"ok": True, "tasks": tasks, "counts": self.state.task_counts()}
+
+    def add_task_request(self, data: dict, default_source: str = "manual") -> dict:
+        goal = str(data.get("goal", "")).strip()
+        if not goal:
+            return {"ok": False, "error": "Пустая задача — напишите, что нужно сделать"}
+        if len(goal) > 2000:
+            return {"ok": False, "error": "Цель задачи длиннее 2000 символов"}
+        settings = data.get("settings") or {}
+        project_path = data.get("project_path") or None
+        source = data.get("source") if data.get("source") in ("voice", "chat", "manual") else default_source
+        task = self.state.add_task(goal, settings, project_path, source)
+        full = self.state.get_task(task["id"]) or task
+        return {"ok": True, "task": full, **self._task_snapshot()}
+
+    def get_task_request(self, task_id: str) -> dict:
+        return self._task_snapshot(task_id=task_id)
+
+    def list_tasks_request(self, status: str | None = None) -> dict:
+        return self._task_snapshot(status=status)
+
+    def update_task_request(self, task_id: str, data: dict) -> dict:
+        allowed = {"goal", "status", "plan", "current_step", "journal", "results", "settings", "project_path"}
+        updates = {k: v for k, v in data.items() if k in allowed}
+        if not updates:
+            return {"ok": False, "error": "Нет полей для обновления"}
+        ok = self.state.update_task(task_id, **updates)
+        if not ok:
+            return {"ok": False, "error": "Задача не найдена"}
+        return {"ok": True, **self._task_snapshot(task_id=task_id)}
+
+    def delete_task_request(self, task_id: str) -> dict:
+        task_id = (task_id or "").strip()
+        if not task_id:
+            return {"ok": False, "error": "Задача не найдена"}
+        # Идущую задачу сначала останавливаем, чтобы никто не писал
+        # в папку, которую мы сейчас удаляем.
+        self.stop_task(task_id)
+        if not self.state.delete_task(task_id):
+            return {"ok": False, "error": "Задача не найдена"}
+        self._remove_task_workspace(task_id)
+        return {"ok": True, **self._task_snapshot()}
+
+    def _remove_task_workspace(self, task_id: str) -> None:
+        """Удалить рабочую папку задачи (выход за пределы state/tasks запрещён)."""
+        try:
+            root = (self.task_workspace / task_id).resolve()
+            root.relative_to(self.task_workspace.resolve())
+        except (ValueError, OSError):
+            return
+        shutil.rmtree(root, ignore_errors=True)
+
+    # --- F08: большая задача в фоне -----------------------------------------
+    async def start_task(self, goal: str, project_path: str | None = None,
+                         settings: dict | None = None,
+                         source: str = "manual") -> dict:
+        """Создать задачу и запустить её в фоне. Ответ — снимок задачи."""
+        res = await asyncio.to_thread(
+            self.add_task_request,
+            {"goal": goal, "project_path": project_path,
+             "settings": settings or {}, "source": source})
+        if not res.get("ok"):
+            return res
+        task = res["task"]
+        task_id = task["id"]
+        run = asyncio.create_task(self.run_task(task_id))
+        self.task_runs[task_id] = run
+        return res
+
+    async def run_task(self, task_id: str) -> None:
+        """Фоновый ход задачи: план → шаги → журнал → файлы."""
+        task = await asyncio.to_thread(self.state.get_task, task_id)
+        if not task:
+            return
+        brain = self.brains.get(self.active_id) or self.brains["echo"]
+        runner = TaskRunner(self.state, brain, self.task_workspace,
+                            emit=self._task_emit, confirm=self._task_confirm)
+        try:
+            await runner.run(task)
+        except asyncio.CancelledError:
+            await asyncio.to_thread(self.state.update_task, task_id, status="stopped")
+            await self._task_emit({
+                "type": "task-stopped",
+                "task": await asyncio.to_thread(self.state.get_task, task_id)})
+            raise
+        except Exception as exc:  # noqa: BLE001 — фоновая задача не роняет сервер
+            await asyncio.to_thread(self.state.update_task, task_id, status="failed")
+            await self._task_emit({
+                "type": "task-error", "error": str(exc),
+                "task": await asyncio.to_thread(self.state.get_task, task_id)})
+        finally:
+            self.task_runs.pop(task_id, None)
+
+    async def _task_emit(self, payload: dict) -> None:
+        """Событие от движка задач — всем клиентам, плюс свежий список."""
+        await self.broadcast(payload)
+        snap = await asyncio.to_thread(self._task_snapshot)
+        await self.broadcast({"type": "tasks", **snap})
+
+    async def _task_confirm(self, task_id: str, question: str) -> bool:
+        """Ждёт ответа владельца из UI. True — продолжать, False — стоп."""
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        self.task_confirmations[task_id] = future
+        await self.broadcast({"type": "task-confirm", "id": task_id,
+                              "question": question})
+        try:
+            return await asyncio.wait_for(future, timeout=CONFIRM_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            self.task_confirmations.pop(task_id, None)
+
+    def answer_task_confirmation(self, task_id: str, approved: bool) -> bool:
+        """Ответ владельца на вопрос задачи. False — вопрос не тот."""
+        future = self.task_confirmations.get(task_id)
+        if future is None or future.done():
+            return False
+        future.set_result(bool(approved))
+        return True
+
+    def stop_task(self, task_id: str) -> bool:
+        """Остановить идущую задачу."""
+        run = self.task_runs.get(task_id)
+        if run is None or run.done():
+            return False
+        run.cancel()
+        return True
+
+    def task_files(self, task_id: str) -> list[dict]:
+        """Файлы результата задачи из её рабочей папки."""
+        root = (self.task_workspace / task_id).resolve()
+        out: list[dict] = []
+        if not root.is_dir():
+            return out
+        for path in sorted(root.rglob("*")):
+            if path.is_dir() or not path.is_file():
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            out.append({
+                "name": path.name,
+                "path": path.relative_to(root).as_posix(),
+                "title": path.name,
+                "type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                "size": f"{size // 1024} КБ" if size >= 1024 else f"{size} Б",
+            })
+        return out[:200]
+
+    def task_file_bytes(self, task_id: str, name: str) -> tuple[bytes, str] | None:
+        """Прочитать файл результата. None — файла нет или путь чужой."""
+        root = (self.task_workspace / task_id).resolve()
+        try:
+            target = (root / (name or "")).resolve()
+            target.relative_to(root)
+        except (ValueError, OSError):
+            return None
+        if not target.is_file():
+            return None
+        try:
+            data = target.read_bytes()
+        except OSError:
+            return None
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        return data, ctype
+
     async def reminder_loop(self) -> None:
         """Fires due reminders once a second and tells every client."""
         while True:
@@ -524,19 +738,21 @@ class Core:
 
     # --- test support ---------------------------------------------------------
     def clear_all_test_data(self) -> dict:
-        """Test-only: clear all user data (memory, chat, events, money, settings)."""
+        """Test-only: clear all user data (memory, chat, events, money, tasks, settings)."""
         with self.state._lock, self.state._connect() as conn:
             conn.execute("DELETE FROM memory_notes")
             conn.execute("DELETE FROM reminders")
             conn.execute("DELETE FROM chat_messages")
             conn.execute("DELETE FROM events")
             conn.execute("DELETE FROM money_records")
+            conn.execute("DELETE FROM tasks")
             conn.execute(
                 "DELETE FROM settings WHERE key IN (?, ?)",
                 (SOUL_SETTING, CONSTITUTION_SETTING),
             )
         return {"ok": True, **self._memory_snapshot(),
-                "reminders": self._reminder_snapshot()}
+                "reminders": self._reminder_snapshot(),
+                "tasks": self._task_snapshot()}
 
     def set_soul_request(self, data: dict) -> dict:
         soul = str(data.get("soul", "")).strip()
@@ -706,18 +922,35 @@ class Core:
                               "speak": self.active_voice_id != "none"})
         await self.broadcast({"type": "state", "state": "idle"})
 
+    async def warm_provider_statuses(self) -> None:
+        """Держать кэш сетевых проб провайдеров свежим в фоне.
+
+        Первая проба (локальный рантайм, BYOK) ходит по сети и занимает
+        пару секунд. Делаем её заранее и повторяем по таймеру, чтобы клиент
+        всегда получал приветствие сразу, не дожидаясь сети.
+        """
+        while True:
+            try:
+                await asyncio.to_thread(self.provider_statuses, True)
+            except Exception:  # noqa: BLE001 — фоновый прогон не должен ронять сервер
+                pass
+            await asyncio.sleep(PROVIDER_STATUS_TTL)
+
     async def handle_ws(self, ws) -> None:
         self.clients.add(ws)
         try:
+            # Статусы провайдеров — с сетевыми пробами, поэтому вне event loop.
+            providers = await asyncio.to_thread(self.provider_statuses)
             await ws.send(json.dumps({
                 "type": "hello",
                 "history": self.state.history(50),
-                "providers": self.provider_statuses(),
+                "providers": providers,
                 "brain_presets": BYOK_PRESETS,
                 "voice": self.voice_statuses(),
                 "planner": self.planner_snapshot(),
                 "memory": self._memory_snapshot(),
                 "reminders": self._reminder_snapshot(),
+                "tasks": self._task_snapshot(),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -760,11 +993,14 @@ class Core:
                     await ws.send(json.dumps({"type": "byok-probe", **res},
                                              ensure_ascii=False))
                 elif kind == "probe":
+                    providers = await asyncio.to_thread(self.provider_statuses, True)
                     await ws.send(json.dumps({"type": "providers",
-                                               "providers": self.provider_statuses()},
+                                               "providers": providers},
                                               ensure_ascii=False))
                 elif kind == "select":
-                    res = self.select_brain(data.get("provider", ""), data.get("config") or {})
+                    res = await asyncio.to_thread(
+                        self.select_brain, data.get("provider", ""),
+                        data.get("config") or {})
                     await ws.send(json.dumps({"type": "providers",
                                                "providers": res.get("providers", []),
                                                "active_brain": self.active_id,
@@ -903,6 +1139,83 @@ class Core:
                         await ws.send(json.dumps({"type": "error",
                                                   "text": res.get("error", "Напоминание не найдено")},
                                                  ensure_ascii=False))
+                elif kind == "tasks":
+                    snap = await asyncio.to_thread(self.list_tasks_request,
+                                                   data.get("status"))
+                    await ws.send(json.dumps({"type": "tasks", **snap},
+                                             ensure_ascii=False))
+                elif kind == "task-get":
+                    snap = await asyncio.to_thread(self.get_task_request,
+                                                   data.get("id", ""))
+                    await ws.send(json.dumps({"type": "task", **snap},
+                                             ensure_ascii=False))
+                elif kind == "task-add":
+                    res = await asyncio.to_thread(self.add_task_request,
+                                                  data.get("task") or {})
+                    if res.get("ok"):
+                        await self.broadcast({"type": "tasks", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка задачи")},
+                                                 ensure_ascii=False))
+                elif kind == "task-update":
+                    res = await asyncio.to_thread(self.update_task_request,
+                                                  data.get("id", ""),
+                                                  data.get("updates") or {})
+                    if res.get("ok"):
+                        await ws.send(json.dumps({"type": "task",
+                                                  "task": res.get("task")},
+                                                 ensure_ascii=False))
+                        snap = await asyncio.to_thread(self._task_snapshot)
+                        await self.broadcast({"type": "tasks", **snap})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка обновления задачи")},
+                                                 ensure_ascii=False))
+                elif kind == "task-delete":
+                    res = await asyncio.to_thread(self.delete_task_request,
+                                                  data.get("id", ""))
+                    if res.get("ok"):
+                        await self.broadcast({"type": "tasks", **res})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Задача не найдена")},
+                                                 ensure_ascii=False))
+                # --- UI task protocol (F08) ---
+                elif kind == "task-start":
+                    goal = (data.get("goal") or "").strip()
+                    project = data.get("project")
+                    settings = data.get("settings") or {}
+                    if not goal:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": "Цель задачи не указана"},
+                                                 ensure_ascii=False))
+                    else:
+                        res = await self.start_task(goal, project, settings)
+                        if res.get("ok"):
+                            await ws.send(json.dumps({"type": "task",
+                                                      "task": res["task"]},
+                                                     ensure_ascii=False))
+                        else:
+                            await ws.send(json.dumps({"type": "error",
+                                                      "text": res.get("error", "Ошибка задачи")},
+                                                     ensure_ascii=False))
+                elif kind == "task-confirm-answer":
+                    ok = self.answer_task_confirmation(
+                        data.get("id", ""), bool(data.get("approved", False)))
+                    await ws.send(json.dumps({"type": "task-confirm-answered",
+                                              "id": data.get("id", ""), "ok": ok},
+                                             ensure_ascii=False))
+                elif kind == "task-stop":
+                    stopped = self.stop_task(data.get("id", ""))
+                    await ws.send(json.dumps({"type": "task-stop-requested",
+                                              "id": data.get("id", ""), "ok": stopped},
+                                             ensure_ascii=False))
+                elif kind == "task-files":
+                    files = await asyncio.to_thread(self.task_files,
+                                                     data.get("id", ""))
+                    await ws.send(json.dumps({"type": "task-files", "id": data.get("id", ""),
+                                              "files": files}, ensure_ascii=False))
         except Exception:
             pass
         finally:
@@ -937,14 +1250,46 @@ def _parse_query(path: str) -> tuple[str, str]:
 
 
 async def http_handler(core: Core, request) -> Response:
-    path, _qs = _parse_query(request.path)
+    path, qs = _parse_query(request.path)
     if path.startswith("/ws") or path == "/core/stream":
         return None  # let websockets upgrade
+    if path == "/api/health" and request.method == "GET":
+        body = json.dumps({"status": "ok", "ts": time.time()}, ensure_ascii=False).encode("utf-8")
+        return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
+    if path == "/api/tasks" and request.method == "GET":
+        snap = await asyncio.to_thread(core.list_tasks_request)
+        body = json.dumps(snap, ensure_ascii=False).encode("utf-8")
+        return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
+    if path.startswith("/api/tasks/") and request.method == "GET":
+        rest = path[len("/api/tasks/"):]
+        parts = rest.split("/")
+        task_id = parts[0]
+        if len(parts) == 1:
+            snap = await asyncio.to_thread(core.get_task_request, task_id)
+            body = json.dumps(snap, ensure_ascii=False).encode("utf-8")
+            return Response(200 if snap.get("ok") else 404, "OK",
+                            Headers([("Content-Type", "application/json; charset=utf-8")]), body)
+        if parts[1] == "files":
+            files = await asyncio.to_thread(core.task_files, task_id)
+            body = json.dumps({"ok": True, "files": files}, ensure_ascii=False).encode("utf-8")
+            return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
+        if parts[1] == "file":
+            name = urllib.parse.parse_qs(qs).get("name", [""])[0]
+            found = await asyncio.to_thread(core.task_file_bytes, task_id, name)
+            if found is None:
+                return Response(404, "Not Found",
+                                Headers([("Content-Type", "text/plain; charset=utf-8")]),
+                                ("Файл не найден: " + name).encode("utf-8"))
+            data, ctype = found
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            return Response(200, "OK", Headers([("Content-Type", ctype)]), data)
     if path == "/api/test/clear" and request.method == "POST":
         res = core.clear_all_test_data()
         if res.get("ok"):
             await core.broadcast({"type": "memory", **core._memory_snapshot()})
             await core.broadcast({"type": "reminders", **core._reminder_snapshot()})
+            await core.broadcast({"type": "tasks", **core._task_snapshot()})
         body = json.dumps(res, ensure_ascii=False).encode("utf-8")
         return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
     return _static_response(core, path)
@@ -962,10 +1307,13 @@ async def main() -> None:
     async with serve(handler, HOST, PORT, process_request=http_conn) as server:
         print(f"Bastet core: http://{HOST}:{PORT}/  ws://{HOST}:{PORT}/core/stream")
         ticker = asyncio.create_task(core.reminder_loop())
+        # Прогрев сетевых проб провайдеров — чтобы первый клиент не ждал.
+        warmup = asyncio.create_task(core.warm_provider_statuses())
         try:
             await server.serve_forever()
         finally:
             ticker.cancel()
+            warmup.cancel()
 
 
 if __name__ == "__main__":

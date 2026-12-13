@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bastet — студия</title>
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
 <link rel="stylesheet" href="/design/tokens.css">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -19,7 +21,7 @@
 
       <span class="nav-group-title">Планировщик</span>
       <button type="button" class="nav-item" data-view="planner">Календарь</button>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Задачи">Задачи</button>
+      <button type="button" class="nav-item" data-view="tasks">Задачи</button>
       <button type="button" class="nav-item" data-view="reminders">Напоминания</button>
       <button type="button" class="nav-item" data-view="reminders">Будильник</button>
 
@@ -385,6 +387,226 @@
           <p class="form-error" id="reminderError" role="alert" hidden></p>
           <p class="muted" id="reminderStatus" role="status"></p>
         </form>
+      </div>
+    </section>
+
+    <!-- F08 tasks (background workshop): big tasks with plan, journal, results -->
+    <section class="view" id="view-tasks" aria-label="Задачи">
+      <header class="view-header">
+        <h2 class="view-title">Задачи</h2>
+        <div class="view-title-icons" aria-hidden="true">
+          <span class="icon-help" title="Справка">?</span>
+          <span class="icon-bug" title="Баг-репорт">🐛</span>
+          <span class="icon-idea" title="Идеи">💡</span>
+        </div>
+      </header>
+      <p class="view-lead">Большая работа в фоне: ассистент сам составляет план, выполняет шаги, пишет журнал и сообщает голосом, когда готово. Скажите «Агент, разберись...», «исправь в проекте...» — или поставьте задачу здесь. Для задач по коду он работает в копии проекта: изменения вы смотрите и принимаете сами.</p>
+
+      <div class="card">
+        <div class="tasks-header">
+          <h3 class="card-title">С чего начать</h3>
+          <button type="button" class="btn btn-primary" id="newTaskBtn">Новая задача</button>
+        </div>
+        <p class="muted tasks-hint">Нажмите на идею — задача подставится, останется нажать «Начать». Или скажите то же самое голосом.</p>
+        <div class="ideas-grid" id="ideasGrid"></div>
+      </div>
+
+      <!-- Owner confirmation: a running task asks before it acts -->
+      <div class="card task-confirm-card" id="taskConfirmCard" hidden>
+        <h3 class="card-title">Задача ждёт вашего решения</h3>
+        <p id="taskConfirmText"></p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="taskConfirmYes">Выполнять</button>
+          <button type="button" class="btn btn-ghost" id="taskConfirmNo">Остановить</button>
+        </div>
+      </div>
+
+      <!-- All tasks (newest first) -->
+      <div class="card tasks-list-card">
+        <div class="tasks-header">
+          <h3 class="card-title">Мои задачи</h3>
+          <span class="badge" id="taskCounts">задач: 0</span>
+        </div>
+        <div class="task-list" id="taskList"></div>
+      </div>
+
+      <!-- Task detail (shown when a task is selected) -->
+      <div class="card task-detail" id="taskDetail" hidden>
+        <div class="task-detail-header">
+          <div class="task-detail-title-wrap">
+            <h3 class="card-title" id="taskDetailTitle"></h3>
+            <span class="badge" id="taskStatusBadge"></span>
+          </div>
+          <div class="task-detail-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="taskStopBtn">Остановить</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="taskSettingsBtn">Настройки</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="taskCloseBtn">Закрыть</button>
+          </div>
+        </div>
+        <div class="task-tabs" id="taskTabs" role="tablist" aria-label="Вкладки задачи">
+          <button type="button" class="btn btn-primary btn-sm is-active" role="tab" data-task-tab="plan">План</button>
+          <button type="button" class="btn btn-ghost btn-sm" role="tab" data-task-tab="journal">Журнал</button>
+          <button type="button" class="btn btn-ghost btn-sm" role="tab" data-task-tab="results">Результаты</button>
+        </div>
+        <div class="task-tab-panels">
+          <div class="task-tab-panel is-active" role="tabpanel" id="taskPlanPanel"></div>
+          <div class="task-tab-panel" role="tabpanel" id="taskJournalPanel"></div>
+          <div class="task-tab-panel" role="tabpanel" id="taskResultsPanel"></div>
+        </div>
+      </div>
+
+      <!-- New task modal -->
+      <div class="modal" id="newTaskModal" hidden>
+        <div class="modal-backdrop"></div>
+        <div class="modal-card">
+          <h3 class="modal-title">Новая задача</h3>
+          <p class="muted">Опишите, что нужно сделать — как человеку. Ассистент составит план и начнёт выполнять.</p>
+          <form id="newTaskForm">
+            <div class="field">
+              <label for="newTaskGoal">Цель задачи</label>
+              <textarea id="newTaskGoal" rows="4" maxlength="2000" placeholder="Например: сделай презентацию про Bastet на 6 слайдов" required></textarea>
+            </div>
+            <div class="field">
+              <label for="newTaskProject">Путь к проекту (опционально)</label>
+              <input id="newTaskProject" type="text" placeholder="C:\Projects\my-app  —  для работы с кодом">
+              <p class="muted">Если задача касается кода — укажите папку проекта. Ассистент будет работать в копии.</p>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="newTaskCancel">Отмена</button>
+              <button type="submit" class="btn btn-primary">Начать</button>
+            </div>
+            <p class="form-error" id="newTaskError" role="alert" hidden></p>
+          </form>
+        </div>
+      </div>
+
+      <!-- Task settings modal -->
+      <div class="modal" id="taskSettingsModal" hidden>
+        <div class="modal-backdrop"></div>
+        <div class="modal-card">
+          <h3 class="modal-title">Настройки задач</h3>
+          <form id="taskSettingsForm">
+            <div class="field">
+              <label for="taskModel">Модель для задач</label>
+              <select id="taskModel">
+                <option value="same-as-chat">Та же, что для разговора</option>
+                <option value="stronger">Более сильная модель</option>
+              </select>
+              <p class="muted">Для сложного кода можно выбрать модель посильнее, чем для разговора.</p>
+            </div>
+            <div class="field">
+              <label for="taskCheckerModel">Проверяющий итога</label>
+              <select id="taskCheckerModel">
+                <option value="same-as-task">Та же, что для задач</option>
+                <option value="stronger">Отдельная сильная модель</option>
+              </select>
+              <p class="muted">Перед «готово» итог проверяет отдельная модель с чистым взглядом: файлы, цифры, ссылки — и сама дочитывает, если выдержки мало. Сильная модель здесь ловит больше ошибок.</p>
+            </div>
+            <div class="field">
+              <label for="taskMaxSteps">Шагов без передышки</label>
+              <input id="taskMaxSteps" type="number" min="10" max="500" value="80">
+              <p class="muted">После них — минута передышки, и задача продолжает.</p>
+            </div>
+            <div class="field">
+              <label for="taskMaxBreaks">Передышек подряд</label>
+              <input id="taskMaxBreaks" type="number" min="1" max="50" value="15">
+              <p class="muted">Потом задача ждёт вашего «продолжи». 80 × 15 = 1200 шагов — часы работы. Если два круга подряд ничего не продвинулось, задача остановится раньше.</p>
+            </div>
+            <div class="field">
+              <label for="taskMaxHelpers">Помощников сразу</label>
+              <input id="taskMaxHelpers" type="number" min="1" max="10" value="4">
+              <p class="muted">Большую работу задача делит на части — они идут одновременно. Больше помощников — быстрее, но дороже: у каждого свои запросы к модели.</p>
+            </div>
+            <div class="field">
+              <label for="taskBudget">Бюджет задачи</label>
+              <select id="taskBudget">
+                <option value="byok-paid">Свой платный ключ — 1,5 млн токенов</option>
+                <option value="local-unlimited">Своя модель — без предела</option>
+              </select>
+              <p class="muted">На половине — весточка вам; на 80 % задача подводит итог и встаёт на паузу. «Продолжи» — ещё столько же. Для новых задач. Каждый шаг большой задачи отправляет модели всё сделанное заново — у платного ключа это быстро становится дорого.</p>
+            </div>
+            <div class="field">
+              <label for="taskStepsPerHelper">Шагов у помощника</label>
+              <input id="taskStepsPerHelper" type="number" min="10" max="200" value="60">
+              <p class="muted">Сколько шагов у одной части. Кончились — часть сдаёт то, что успела, и главная задача решает, что дальше.</p>
+            </div>
+            <div class="field check-row">
+              <label><input type="checkbox" id="taskAutoExecute"> Выполнять команды в проекте без вопроса</label>
+              <p class="muted">Тесты, сборка, git — в рабочей копии проекта. Выключено: ассистент спрашивает перед каждой командой.</p>
+            </div>
+            <div class="field check-row">
+              <label><input type="checkbox" id="taskSelfCheck" checked> Самопроверка итога моделью</label>
+              <p class="muted">Перед «готово» итог независимо проверяет модель: выполнена ли цель, совпадают ли цифры и ссылки отчёта с прочитанным и с файлами (один вызов на итог). Кодом проверяется всегда: критерии готовности, файлы (оборванный HTML, битая таблица), ссылки, которых задача не открывала, ошибки страниц в браузере.</p>
+            </div>
+            <div class="field check-row">
+              <label><input type="checkbox" id="taskLearn"> Учиться на прошлых задачах</label>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="taskSettingsCancel">Отмена</button>
+              <button type="submit" class="btn btn-primary">Сохранить</button>
+            </div>
+            <p class="form-error" id="taskSettingsError" role="alert" hidden></p>
+          </form>
+        </div>
+      </div>
+
+      <!-- Help section -->
+      <div class="card tasks-help">
+        <h3 class="card-title">Справка: большие задачи</h3>
+        <p class="muted">Часы работы — Лира делает сама, по шагам</p>
+        
+        <div class="help-section">
+          <h4>ЧТО ЭТО</h4>
+          <p>«Большая работа в фоне: ассистент сам составляет план, выполняет шаги и делает готовый результат — презентацию, страницу-дашборд, калькулятор или игру, таблицу, расшифровку видео, отчёт по исследованию, правку кода в проекте.»</p>
+        </div>
+
+        <div class="help-section">
+          <h4>КАК ПОЛЬЗОВАТЬСЯ</h4>
+          <ul>
+            <li>«Новая задача» — опишите, что нужно, как человеку. Или просто скажите голосом.</li>
+            <li>«План» — живой чек-лист: что сделано, что делается сейчас.</li>
+            <li>«Результаты» — готовые файлы с просмотром прямо здесь; «Открыть» — в своей программе.</li>
+            <li>«Журнал» — каждый шаг; «Изменения» — правки кода, которые вы принимаете сами.</li>
+          </ul>
+        </div>
+
+        <div class="help-section">
+          <h4>ПОПРОБУЙТЕ</h4>
+          <p class="muted">Скажите голосом или нажмите ▶ — фраза уйдёт ассистенту.</p>
+          <div class="try-cards">
+            <div class="try-card">
+              <p>«Сделай презентацию про Bastet на 6 слайдов»</p>
+              <span class="muted">→ презентация в браузере, листается стрелками</span>
+              <button type="button" class="btn btn-ghost btn-sm try-btn" data-try="presentation">▶</button>
+            </div>
+            <div class="try-card">
+              <p>«Подбери 5 фильмов на вечер, фантастика, и покажи красивой страницей»</p>
+              <span class="muted">→ поищет в интернете и соберёт карточки фильмов</span>
+              <button type="button" class="btn btn-ghost btn-sm try-btn" data-try="movies">▶</button>
+            </div>
+            <div class="try-card">
+              <p>«Напиши калькулятор ипотеки: сумма, ставка, срок, график платежей»</p>
+              <span class="muted">→ рабочий мини-калькулятор</span>
+              <button type="button" class="btn btn-ghost btn-sm try-btn" data-try="mortgage">▶</button>
+            </div>
+            <div class="try-card">
+              <p>«Расшифруй видео из Входящих»</p>
+              <span class="muted">→ текст и субтитры .srt; сначала положите ролик в папку «Входящие»</span>
+              <button type="button" class="btn btn-ghost btn-sm try-btn" data-try="transcribe">▶</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="help-section">
+          <h4>СОВЕТЫ</h4>
+          <ul>
+            <li>Запускать Python задача спросит один раз — ответьте «да».</li>
+            <li>Файлы для задачи положите во «Входящие» (папка ассистента) или пришлите в Telegram.</li>
+            <li>Лучше всего мастерская работает на сильной модели — например, на вашем сервере.</li>
+          </ul>
+        </div>
+
+        <p class="muted"><a href="#" id="tasksGuideLink">Подробное руководство с примерами и снимками экрана</a></p>
       </div>
     </section>
 

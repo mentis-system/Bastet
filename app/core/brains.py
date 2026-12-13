@@ -288,21 +288,23 @@ class LocalBrain(BrainProvider):
     def __init__(self, base_url: str = "http://127.0.0.1:11434") -> None:
         self.base_url = base_url.rstrip("/")
 
-    def _get_json(self, path: str) -> dict | None:
+    def _get_json(self, path: str, timeout: float = 3.0) -> dict | None:
         try:
-            with urllib.request.urlopen(self.base_url + path, timeout=3) as resp:  # noqa: S310
+            with urllib.request.urlopen(self.base_url + path, timeout=timeout) as resp:  # noqa: S310
                 return json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, ValueError):
             return None
 
     def status(self) -> ProviderStatus:
-        data = self._get_json("/api/tags")
+        # Статус спрашиваем быстро: проба рантайма не должна держать
+        # сервер (статус нужен при каждом подключении к WebSocket).
+        data = self._get_json("/api/tags", timeout=1.0)
         if data is not None:
             models = [m.get("name", "?") for m in data.get("models", [])]
             return ProviderStatus(id=self.id, kind=self.kind, state="connected",
                                   detail=f"Локальный рантайм отвечает: {self.base_url}",
                                   models=models)
-        data = self._get_json("/v1/models")
+        data = self._get_json("/v1/models", timeout=1.0)
         if data is not None:
             models = [m.get("id", "?") for m in data.get("data", [])]
             return ProviderStatus(id=self.id, kind=self.kind, state="connected",

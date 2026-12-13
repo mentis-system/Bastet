@@ -13,6 +13,7 @@ import asyncio
 import json
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -55,6 +56,15 @@ async def _wait_reminder_fired(ws, tries: int = 20) -> dict:
         if m.get("type") == "reminder-fired":
             return m
     raise AssertionError("no reminder-fired broadcast received")
+
+
+async def _wait_kind(ws, kind: str, tries: int = 200, timeout: float = 10) -> dict:
+    """Дождаться сообщения нужного типа, пропуская остальные."""
+    for _ in range(tries):
+        m = json.loads(await asyncio.wait_for(ws.recv(), timeout=timeout))
+        if m.get("type") == kind:
+            return m
+    raise AssertionError(f"no {kind} event received")
 
 
 async def _planner_roundtrip(ws, title: str) -> dict:
@@ -463,6 +473,110 @@ async def main() -> int:
             assert all(r["text"] != "smoke: будильник"
                        for r in rsnap["reminders"]), rsnap
             print("reminder delete: OK", flush=True)
+
+            # ---- F08: большая задача в фоне ---------------------------------
+            # Задача без автоподтверждения: движок сам идёт по шагам,
+            # владелец подтверждает каждый шаг, в конце — файлы результата.
+            await ws.send(json.dumps({"type": "task-start",
+                                      "goal": "smoke: собери отчёт по демо-проекту",
+                                      "settings": {"autoExecute": True,
+                                                   "selfCheck": False,
+                                                   "learn": False,
+                                                   "budget": "local-unlimited"}}))
+            started = await _wait_kind(ws, "task")
+            task_id = started["task"]["id"]
+            assert started["task"]["goal"].startswith("smoke:"), started
+            print("task start:", task_id[:8], flush=True)
+
+            done = await _wait_kind(ws, "task-done")
+            final_task = done["task"]
+            assert final_task["status"] == "completed", final_task["status"]
+            assert final_task["plan"], "plan is empty"
+            assert final_task["journal"], "journal is empty"
+            files = (final_task.get("results") or {}).get("files") or []
+            assert files, final_task.get("results")
+            print("task done:", final_task["status"],
+                  "steps:", len(final_task["plan"]), flush=True)
+
+            # список задач приходит отдельным сообщением со счётчиками
+            snap = await _wait_kind(ws, "tasks")
+            assert any(t["id"] == task_id for t in snap["tasks"]), snap
+            assert snap["counts"]["total"] >= 1, snap["counts"]
+            print("task list:", snap["counts"], flush=True)
+
+            # файлы результата лежат в рабочей папке задачи и отдаются по REST
+            def fetch_bytes(path: str) -> tuple[int, bytes]:
+                try:
+                    with urllib.request.urlopen(
+                            f"http://127.0.0.1:{TEST_PORT}{path}", timeout=5) as r:
+                        return r.status, r.read()
+                except urllib.error.HTTPError as exc:
+                    return exc.code, exc.read()
+
+            status, body = await asyncio.to_thread(
+                fetch_bytes, f"/api/tasks/{task_id}/files")
+            assert status == 200, status
+            payload = json.loads(body.decode("utf-8"))
+            names = {f["name"] for f in payload["files"]}
+            assert "report.md" in names and "result.html" in names, names
+            print("task files REST:", sorted(names), flush=True)
+
+            status, body = await asyncio.to_thread(
+                fetch_bytes,
+                f"/api/tasks/{task_id}/file?name=report.md")
+            assert status == 200, status
+            assert "smoke: собери отчёт" in body.decode("utf-8"), body[:200]
+            print("task file download: OK", flush=True)
+
+            # выход за пределы рабочей папки закрыт
+            status, _ = await asyncio.to_thread(
+                fetch_bytes,
+                f"/api/tasks/{task_id}/file?name=..%2F..%2Fbastet.db")
+            assert status == 404, status
+            print("task path traversal blocked: OK", flush=True)
+
+            # отказ владельца останавливает задачу
+            await ws.send(json.dumps({"type": "task-start",
+                                      "goal": "smoke: задача с подтверждением",
+                                      "settings": {"autoExecute": False,
+                                                   "selfCheck": False,
+                                                   "learn": False,
+                                                   "budget": "local-unlimited"}}))
+            await _wait_kind(ws, "task")
+            confirm = await _wait_kind(ws, "task-confirm")
+            assert confirm["id"], confirm
+            assert "Шаг 1" in confirm["question"], confirm["question"]
+            await ws.send(json.dumps({"type": "task-confirm-answer",
+                                      "id": confirm["id"], "approved": False}))
+            stopped = await _wait_kind(ws, "task-stopped")
+            assert stopped["task"]["status"] == "stopped", stopped["task"]["status"]
+            print("task owner reject -> stopped: OK", flush=True)
+
+            # остановка идущей задачи владельцем
+            await ws.send(json.dumps({"type": "task-start",
+                                      "goal": "smoke: задача для остановки",
+                                      "settings": {"autoExecute": False,
+                                                   "selfCheck": False,
+                                                   "learn": False,
+                                                   "budget": "local-unlimited"}}))
+            started3 = await _wait_kind(ws, "task")
+            await _wait_kind(ws, "task-confirm")
+            await ws.send(json.dumps({"type": "task-stop",
+                                      "id": started3["task"]["id"]}))
+            stopped2 = await _wait_kind(ws, "task-stopped")
+            assert stopped2["task"]["status"] == "stopped", stopped2["task"]["status"]
+            print("task stop button: OK", flush=True)
+
+            # задача читается и удаляется по WS
+            await ws.send(json.dumps({"type": "task-get", "id": task_id}))
+            got = await _wait_kind(ws, "task")
+            assert got["task"]["id"] == task_id, got
+            await ws.send(json.dumps({"type": "task-delete", "id": task_id}))
+            await _wait_kind(ws, "tasks")
+            await ws.send(json.dumps({"type": "tasks"}))
+            snap = await _wait_kind(ws, "tasks")
+            assert all(t["id"] != task_id for t in snap["tasks"]), snap
+            print("task get/delete: OK", flush=True)
 
             # REST test-clear endpoint: wipes the tables, answers with the
             # fresh snapshot and broadcasts it to every connected client.

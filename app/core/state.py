@@ -92,11 +92,28 @@ class State:
                     fired_at REAL,
                     active INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY,
+                    goal TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending','planning','in_progress','waiting_confirmation','completed','failed','stopped')),
+                    plan_json TEXT NOT NULL DEFAULT '[]',
+                    current_step INTEGER NOT NULL DEFAULT 0,
+                    journal_json TEXT NOT NULL DEFAULT '[]',
+                    results_json TEXT NOT NULL DEFAULT '[]',
+                    settings_json TEXT NOT NULL DEFAULT '{}',
+                    project_path TEXT,
+                    source TEXT NOT NULL DEFAULT 'manual'
+                        CHECK (source IN ('voice','chat','manual')),
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at);
                 CREATE INDEX IF NOT EXISTS idx_money_date ON money_records(occurred_on DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_updated ON memory_notes(updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_supersedes ON memory_notes(supersedes_id);
                 CREATE INDEX IF NOT EXISTS idx_reminders_fire ON reminders(active, fire_at);
+                CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status, updated_at DESC);
                 """
             )
 
@@ -457,3 +474,104 @@ class State:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
             return cur.rowcount > 0
+
+    # --- tasks (F08) -------------------------------------------------------
+    def add_task(self, goal: str, settings: dict | None = None, project_path: str | None = None,
+                 source: str = "manual") -> dict:
+        now = time.time()
+        task = {
+            "id": str(uuid.uuid4()),
+            "goal": goal,
+            "status": "pending",
+            "plan_json": "[]",
+            "current_step": 0,
+            "journal_json": "[]",
+            "results_json": "[]",
+            "settings_json": json.dumps(settings or {}, ensure_ascii=False),
+            "project_path": project_path,
+            "source": source,
+        }
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO tasks(id, goal, status, plan_json, current_step, journal_json, "
+                "results_json, settings_json, project_path, source, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (task["id"], goal, "pending", "[]", 0, "[]", "[]",
+                 task["settings_json"], project_path, source, now, now),
+            )
+        return dict(task, created_at=now, updated_at=now)
+
+    def get_task(self, task_id: str) -> dict | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, goal, status, plan_json, current_step, journal_json, "
+                "results_json, settings_json, project_path, source, created_at, updated_at "
+                "FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not row:
+            return None
+        t = dict(row)
+        t["plan"] = json.loads(t.pop("plan_json") or "[]")
+        t["journal"] = json.loads(t.pop("journal_json") or "[]")
+        t["results"] = json.loads(t.pop("results_json") or "[]")
+        t["settings"] = json.loads(t.pop("settings_json") or "{}")
+        return t
+
+    def list_tasks(self, status: str | None = None) -> list[dict]:
+        clause = ""
+        params: list = []
+        if status:
+            clause = " WHERE status = ?"
+            params.append(status)
+        params.append(100)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, goal, status, plan_json, current_step, journal_json, "
+                "results_json, settings_json, project_path, source, created_at, updated_at "
+                "FROM tasks" + clause + " ORDER BY updated_at DESC LIMIT ?", params).fetchall()
+        tasks = []
+        for r in rows:
+            t = dict(r)
+            t["plan"] = json.loads(t.pop("plan_json") or "[]")
+            t["journal"] = json.loads(t.pop("journal_json") or "[]")
+            t["results"] = json.loads(t.pop("results_json") or "[]")
+            t["settings"] = json.loads(t.pop("settings_json") or "{}")
+            tasks.append(t)
+        return tasks
+
+    def update_task(self, task_id: str, **fields) -> bool:
+        allowed = {"goal", "status", "plan", "current_step", "journal", "results", "settings", "project_path"}
+        updates = []
+        params = []
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            if k in ("plan", "journal", "results", "settings"):
+                updates.append(f"{k}_json = ?")
+                params.append(json.dumps(v, ensure_ascii=False))
+            else:
+                updates.append(f"{k} = ?")
+                params.append(v)
+        if not updates:
+            return False
+        updates.append("updated_at = ?")
+        params.append(time.time())
+        params.append(task_id)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE tasks SET {', '.join(updates)} WHERE id = ?", params)
+            return cur.rowcount > 0
+
+    def delete_task(self, task_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+            return cur.rowcount > 0
+
+    def task_counts(self) -> dict:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
+            total = conn.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"]
+        counts = {"total": int(total or 0)}
+        for r in rows:
+            counts[r["status"]] = int(r["n"] or 0)
+        return counts

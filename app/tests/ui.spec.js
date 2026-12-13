@@ -11,17 +11,17 @@ function watchErrors(page, bag) {
   page.on('pageerror', (err) => bag.push('pageerror: ' + err.message));
 }
 
-const REAL_VIEWS = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory', 'reminders'];
+const REAL_VIEWS = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory', 'reminders', 'tasks'];
 
 test.describe('Bastet sidebar restructure', () => {
-  test('UI loads with no console errors; 8 groups; 33 inactive items', async ({ page }) => {
+  test('UI loads with no console errors; 8 groups; 32 inactive items', async ({ page }) => {
     const errors = [];
     watchErrors(page, errors);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('#view-chat')).toBeVisible();
     await expect(page.locator('#nav .nav-group-title')).toHaveCount(8);
-    await expect(page.locator('#nav .nav-item.is-inactive')).toHaveCount(33);
+    await expect(page.locator('#nav .nav-item.is-inactive')).toHaveCount(32);
     await expect(page.locator('#firstStepsBtn')).toBeVisible();
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
@@ -46,9 +46,9 @@ test.describe('Bastet sidebar restructure', () => {
     watchErrors(page, errors);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
-    await page.locator('#nav .nav-item[data-stub="Задачи"]').click();
+    await page.locator('#nav .nav-item[data-stub="Файлы"]').click();
     await expect(page.locator('#view-stub')).toBeVisible();
-    await expect(page.locator('#view-stub')).toContainText('Задачи');
+    await expect(page.locator('#view-stub')).toContainText('Файлы');
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
   });
@@ -156,6 +156,47 @@ test.describe('Bastet sidebar restructure', () => {
     await page.locator('.reminder-item', { hasText: 'позвонить в сервис' })
       .locator('button', { hasText: 'Удалить' }).click();
     await expect(page.locator('#reminderList')).not.toContainText('позвонить в сервис');
+
+    expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
+  });
+
+  test('tasks screen: create task, owner confirms the step, results are downloadable', async ({ page }) => {
+    const errors = [];
+    watchErrors(page, errors);
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+    await expect(page.locator('#connStatus')).toHaveText('Ядро подключено', { timeout: 10000 });
+
+    const clear = await page.request.post('http://127.0.0.1:8765/api/test/clear');
+    expect(clear.ok()).toBeTruthy();
+
+    await page.locator('#nav .nav-item[data-view="tasks"]').click();
+    await expect(page.locator('#view-tasks')).toBeVisible();
+    await expect(page.locator('#taskList')).toContainText('Задач пока нет', { timeout: 10000 });
+
+    // a new task goes through the modal; the goal rides the WebSocket
+    await page.locator('#newTaskBtn').click();
+    await page.locator('#newTaskGoal').fill('e2e: собери отчёт по демо-проекту');
+    await page.locator('#newTaskForm button[type="submit"]').click();
+
+    // the task appears in the list and in the detail card
+    await expect(page.locator('#taskList')).toContainText('e2e: собери отчёт', { timeout: 10000 });
+    await expect(page.locator('#taskDetail')).toBeVisible();
+    await expect(page.locator('#taskDetailTitle')).toContainText('e2e: собери отчёт');
+
+    // the runner asks the owner before the first step
+    await expect(page.locator('#taskConfirmCard')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#taskConfirmText')).toContainText('Шаг 1');
+    await page.locator('#taskConfirmYes').click();
+    await expect(page.locator('#taskConfirmCard')).toBeHidden({ timeout: 10000 });
+
+    // the plan turns into steps and the status badge follows the runner
+    await expect(page.locator('#taskPlanPanel .task-plan-step').first()).toBeVisible({ timeout: 15000 });
+
+    // cleanup: remove the task through the list button
+    await page.locator('.task-item', { hasText: 'e2e: собери отчёт' })
+      .locator('button', { hasText: 'Удалить' }).click();
+    await expect(page.locator('#taskList')).not.toContainText('e2e: собери отчёт', { timeout: 10000 });
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
   });

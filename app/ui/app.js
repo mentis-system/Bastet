@@ -110,6 +110,47 @@ const els = {
   reminderRepeat: $("#reminderRepeat"),
   reminderError: $("#reminderError"),
   reminderStatus: $("#reminderStatus"),
+
+  // --- F08 tasks ---
+  newTaskBtn: $("#newTaskBtn"),
+  newTaskModal: $("#newTaskModal"),
+  newTaskForm: $("#newTaskForm"),
+  newTaskGoal: $("#newTaskGoal"),
+  newTaskProject: $("#newTaskProject"),
+  newTaskCancel: $("#newTaskCancel"),
+  newTaskError: $("#newTaskError"),
+  ideasGrid: $("#ideasGrid"),
+  taskList: $("#taskList"),
+  taskCounts: $("#taskCounts"),
+  taskDetail: $("#taskDetail"),
+  taskDetailTitle: $("#taskDetailTitle"),
+  taskStatusBadge: $("#taskStatusBadge"),
+  taskStopBtn: $("#taskStopBtn"),
+  taskConfirmCard: $("#taskConfirmCard"),
+  taskConfirmText: $("#taskConfirmText"),
+  taskConfirmYes: $("#taskConfirmYes"),
+  taskConfirmNo: $("#taskConfirmNo"),
+  taskSettingsBtn: $("#taskSettingsBtn"),
+  taskCloseBtn: $("#taskCloseBtn"),
+  taskTabs: $("#taskTabs"),
+  taskPlanPanel: $("#taskPlanPanel"),
+  taskJournalPanel: $("#taskJournalPanel"),
+  taskResultsPanel: $("#taskResultsPanel"),
+  taskSettingsModal: $("#taskSettingsModal"),
+  taskSettingsForm: $("#taskSettingsForm"),
+  taskModel: $("#taskModel"),
+  taskCheckerModel: $("#taskCheckerModel"),
+  taskMaxSteps: $("#taskMaxSteps"),
+  taskMaxBreaks: $("#taskMaxBreaks"),
+  taskMaxHelpers: $("#taskMaxHelpers"),
+  taskBudget: $("#taskBudget"),
+  taskStepsPerHelper: $("#taskStepsPerHelper"),
+  taskAutoExecute: $("#taskAutoExecute"),
+  taskSelfCheck: $("#taskSelfCheck"),
+  taskLearn: $("#taskLearn"),
+  taskSettingsCancel: $("#taskSettingsCancel"),
+  taskSettingsError: $("#taskSettingsError"),
+  tasksGuideLink: $("#tasksGuideLink"),
 };
 
 const PROVIDER_META = {
@@ -136,6 +177,17 @@ const STATE_LABELS = {
   thinking: "Думаю…",
   speaking: "Отвечаю…",
   error: "Что-то пошло не так",
+};
+
+// Статусы больших задач — те же слова, что и в ядре (core/tasks.py).
+const TASK_STATUS_LABELS = {
+  pending: "в очереди",
+  planning: "составляю план",
+  in_progress: "выполняю",
+  waiting_confirmation: "жду подтверждения",
+  completed: "готово",
+  failed: "ошибка",
+  stopped: "остановлена",
 };
 
 const PROVIDER_STATE_LABELS = {
@@ -165,6 +217,7 @@ let calYear = null;
 let calMonth = null;
 let selectedDay = null; // 'YYYY-MM-DD'
 let moneyPeriod = "month";
+
 let moneyCurrencyFilter = "ALL";
 let moneyDefaultCurrency = "USD";
 let lastAddedEventId = null;
@@ -178,6 +231,23 @@ let memoryEditingId = null; // note id being corrected (supersede flow)
 
 // --- S09 reminders state ---
 let reminderData = null; // last reminders snapshot from core
+
+// --- F08 tasks state ---
+let taskData = null; // current task from core
+let taskList = []; // last tasks snapshot
+const taskCache = {}; // freshest snapshot per task id
+let taskSettings = {
+  model: "same-as-chat",
+  checkerModel: "same-as-task",
+  maxSteps: 80,
+  maxBreaks: 15,
+  maxHelpers: 4,
+  budget: "byok-paid",
+  stepsPerHelper: 60,
+  autoExecute: false,
+  selfCheck: true,
+  learn: false,
+};
 
 const MONTH_NAMES = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
   "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
@@ -1369,6 +1439,7 @@ function handleServerMessage(data) {
         if (!els.evDate.value) els.evDate.value = data.planner.today || isoDay(new Date());
       }
       renderProviders(data.providers || []);
+      if (data.tasks) renderTaskList(data.tasks);
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
@@ -1463,6 +1534,44 @@ function handleServerMessage(data) {
       break;
     case "state":
       setWidgetState(data.state);
+      break;
+    case "tasks":
+      renderTaskList(data);
+      break;
+    case "task":
+      if (data.task) applyTaskSnapshot(data.task, true);
+      break;
+    case "task-step":
+      if (data.task) applyTaskSnapshot(data.task, false);
+      break;
+    case "task-done":
+      if (data.task) applyTaskSnapshot(data.task, false);
+      setWidgetState("speaking");
+      speak("Задача выполнена. Результаты готовы.");
+      setTimeout(() => setWidgetState("idle"), 1200);
+      break;
+    case "task-stopped":
+      hideTaskConfirm();
+      if (data.task) applyTaskSnapshot(data.task, false);
+      break;
+    case "task-error":
+      if (data.task) {
+        applyTaskSnapshot(data.task, false);
+        if (taskData && taskData.id === data.task.id) {
+          taskData.status = "failed";
+          taskData.error = data.error;
+          renderTaskDetail(taskData);
+        }
+      }
+      break;
+    case "task-confirm":
+      showTaskConfirm(data.question, data.id);
+      setWidgetState("speaking");
+      speak(data.question || "Задача ждёт подтверждения.");
+      setTimeout(() => setWidgetState("idle"), 1200);
+      break;
+    case "task-confirm-answered":
+      hideTaskConfirm();
       break;
     case "providers":
       renderProviders(data.providers || []);
@@ -1584,6 +1693,228 @@ els.reminderForm.addEventListener("submit", (e) => {
   els.reminderStatus.textContent = "Отправлено ядру…";
 });
 
+// --- F08 tasks handlers ---
+
+const TASK_IDEAS = [
+  { id: "presentation", title: "Презентация про Bastet", desc: "6 слайдов, структура, стили, работает в браузере", hint: "→ презентация в браузере, листается стрелками" },
+  { id: "movies", title: "5 фильмов на вечер", desc: "Фантастика, поиск в интернете, красивые карточки", hint: "→ поищет в интернете и соберёт карточки фильмов" },
+  { id: "mortgage", title: "Калькулятор ипотеки", desc: "Сумма, ставка, срок, график платежей", hint: "→ рабочий мини-калькулятор" },
+  { id: "transcribe", title: "Расшифровка видео", desc: "Текст и субтитры .srt из файла во Входящих", hint: "→ текст и субтитры .srt; положите ролик в папку «Входящие»" },
+];
+
+function renderIdeas() {
+  if (!els.ideasGrid) return;
+  els.ideasGrid.innerHTML = "";
+  TASK_IDEAS.forEach((idea) => {
+    const card = document.createElement("div");
+    card.className = "idea-card";
+    card.innerHTML = "<p>" + idea.title + "</p><span class=\"muted\">" + idea.desc + "</span>";
+    card.addEventListener("click", () => { openNewTaskModal(idea); });
+    els.ideasGrid.appendChild(card);
+  });
+}
+
+function openNewTaskModal(preset) {
+  if (!els.newTaskModal) return;
+  if (preset) {
+    els.newTaskGoal.value = preset.title;
+    if (preset.id === "presentation") els.newTaskGoal.value = "Сделай презентацию про Bastet на 6 слайдов";
+    else if (preset.id === "movies") els.newTaskGoal.value = "Подбери 5 фильмов на вечер, фантастика, и покажи красивой страницей";
+    else if (preset.id === "mortgage") els.newTaskGoal.value = "Напиши калькулятор ипотеки: сумма, ставка, срок, график платежей";
+    else if (preset.id === "transcribe") els.newTaskGoal.value = "Расшифруй видео из Входящих";
+  } else {
+    els.newTaskGoal.value = "";
+  }
+  els.newTaskProject.value = "";
+  els.newTaskError.hidden = true;
+  els.newTaskError.textContent = "";
+  els.newTaskModal.hidden = false;
+  els.newTaskGoal.focus();
+}
+
+function closeNewTaskModal() {
+  if (!els.newTaskModal) return;
+  els.newTaskModal.hidden = true;
+}
+
+function openTaskSettingsModal() {
+  if (!els.taskSettingsModal) return;
+  els.taskModel.value = taskSettings.model;
+  els.taskCheckerModel.value = taskSettings.checkerModel;
+  els.taskMaxSteps.value = taskSettings.maxSteps;
+  els.taskMaxBreaks.value = taskSettings.maxBreaks;
+  els.taskMaxHelpers.value = taskSettings.maxHelpers;
+  els.taskBudget.value = taskSettings.budget;
+  els.taskStepsPerHelper.value = taskSettings.stepsPerHelper;
+  els.taskAutoExecute.checked = taskSettings.autoExecute;
+  els.taskSelfCheck.checked = taskSettings.selfCheck;
+  els.taskLearn.checked = taskSettings.learn;
+  els.taskSettingsError.hidden = true;
+  els.taskSettingsError.textContent = "";
+  els.taskSettingsModal.hidden = false;
+}
+
+function closeTaskSettingsModal() {
+  if (!els.taskSettingsModal) return;
+  els.taskSettingsModal.hidden = true;
+}
+
+function renderTaskDetail(task, switchTab) {
+  if (!task) return;
+  taskData = task;
+  if (!els.taskDetail) return;
+  els.taskDetail.hidden = false;
+  els.taskDetailTitle.textContent = task.goal || "Задача";
+  if (els.taskStatusBadge) {
+    els.taskStatusBadge.textContent = taskStatusLabel(task.status);
+  }
+  if (els.taskStopBtn) {
+    els.taskStopBtn.hidden = !isTaskRunning(task.status);
+  }
+  if (switchTab !== false) switchTaskTab("plan");
+  renderTaskPlan(task);
+  renderTaskJournal(task);
+  renderTaskResults(task);
+  if (els.taskDetail.scrollIntoView) {
+    els.taskDetail.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+// Снимок задачи из ядра. open=true — открыть карточку (ответ на запрос
+// или новая задача). Иначе — только обновить то, что уже открыто.
+function applyTaskSnapshot(task, open) {
+  if (!task) return;
+  const cached = taskCache[task.id];
+  if (!cached || (task.updated_at || 0) >= (cached.updated_at || 0)) {
+    taskCache[task.id] = task;
+  }
+  const best = taskCache[task.id];
+  const same = taskData && taskData.id === best.id;
+  if (same) {
+    if ((best.updated_at || 0) >= (taskData.updated_at || 0)) taskData = best;
+    renderTaskDetail(taskData, false);
+    return;
+  }
+  if (open) {
+    taskData = best;
+    renderTaskDetail(best);
+  }
+}
+
+function taskStatusLabel(status) {
+  return TASK_STATUS_LABELS[status] || status || "неизвестно";
+}
+
+function isTaskRunning(status) {
+  return status === "planning" || status === "in_progress" ||
+    status === "waiting_confirmation";
+}
+
+function renderTaskList(snapshot) {
+  const tasks = (snapshot && snapshot.tasks) || [];
+  taskList = tasks;
+  if (els.taskCounts) {
+    const counts = (snapshot && snapshot.counts) || {};
+    const done = counts.completed || 0;
+    els.taskCounts.textContent = "задач: " + (counts.total || tasks.length) +
+      (done ? " · готово: " + done : "");
+  }
+  if (!els.taskList) return;
+  els.taskList.innerHTML = "";
+  if (!tasks.length) {
+    const p = document.createElement("p");
+    p.className = "task-empty";
+    p.textContent = "Задач пока нет. Поставьте первую — кнопка «Новая задача» выше.";
+    els.taskList.appendChild(p);
+    return;
+  }
+  tasks.forEach((task) => {
+    const item = document.createElement("div");
+    item.className = "task-item";
+
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "task-item-main";
+    const title = document.createElement("span");
+    title.className = "task-item-title";
+    title.textContent = task.goal || "Задача";
+    const meta = document.createElement("span");
+    meta.className = "task-item-meta";
+    const step = task.current_step ? " · шаг " + task.current_step : "";
+    meta.textContent = taskStatusLabel(task.status) + step;
+    main.appendChild(title);
+    main.appendChild(meta);
+    main.addEventListener("click", () => openTask(task.id));
+    item.appendChild(main);
+
+    const actions = document.createElement("div");
+    actions.className = "task-item-actions";
+    if (isTaskRunning(task.status)) {
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "btn btn-ghost btn-sm";
+      stop.textContent = "Остановить";
+      stop.addEventListener("click", () => stopTask(task.id));
+      actions.appendChild(stop);
+    }
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn-ghost btn-sm";
+    del.textContent = "Удалить";
+    del.addEventListener("click", () => deleteTask(task.id));
+    actions.appendChild(del);
+    item.appendChild(actions);
+
+    els.taskList.appendChild(item);
+  });
+}
+
+function openTask(taskId) {
+  if (!wsOpen()) return;
+  ws.send(JSON.stringify({ type: "task-get", id: taskId }));
+}
+
+function stopTask(taskId) {
+  if (!wsOpen()) return;
+  ws.send(JSON.stringify({ type: "task-stop", id: taskId }));
+}
+
+function deleteTask(taskId) {
+  if (!wsOpen()) return;
+  delete taskCache[taskId];
+  ws.send(JSON.stringify({ type: "task-delete", id: taskId }));
+}
+
+function showTaskConfirm(question, taskId) {
+  if (!els.taskConfirmCard) return;
+  els.taskConfirmText.textContent = question || "Продолжать?";
+  els.taskConfirmCard.dataset.taskId = taskId || "";
+  els.taskConfirmCard.hidden = false;
+}
+
+function hideTaskConfirm() {
+  if (!els.taskConfirmCard) return;
+  els.taskConfirmCard.hidden = true;
+  els.taskConfirmCard.dataset.taskId = "";
+}
+
+function answerTaskConfirm(approved) {
+  const card = els.taskConfirmCard;
+  const taskId = card ? (card.dataset.taskId || "") : "";
+  hideTaskConfirm();
+  if (!wsOpen() || !taskId) return;
+  ws.send(JSON.stringify({ type: "task-confirm-answer", id: taskId, approved: approved }));
+}
+
+function switchTaskTab(tabName) {
+  document.querySelectorAll("[data-task-tab]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.taskTab === tabName);
+  });
+  document.querySelectorAll(".task-tab-panel").forEach((panel) => {
+    panel.classList.toggle("is-active", panel.id === "task" + tabName.charAt(0).toUpperCase() + tabName.slice(1) + "Panel");
+  });
+}
+
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(proto + "//" + location.host + "/core/stream");
@@ -1594,6 +1925,183 @@ function connect() {
     try { handleServerMessage(JSON.parse(ev.data)); } catch (_) {}
   });
 }
+
+// Task panel renderers
+function renderTaskPlan(task) {
+  if (!els.taskPlanPanel) return;
+  if (!task.plan || !task.plan.length) {
+    els.taskPlanPanel.innerHTML = "<p class=\"muted\">План пока не составлен.</p>";
+    return;
+  }
+  els.taskPlanPanel.innerHTML = "";
+  task.plan.forEach((step, i) => {
+    const div = document.createElement("div");
+    div.className = "task-plan-step" + (step.done ? " is-done" : "") + (step.current && !step.done ? " is-current" : "");
+    div.innerHTML = "<div class=\"task-plan-step-num\">" + (step.done ? "✓" : (i + 1)) + "</div><div class=\"task-plan-step-content\"><div class=\"task-plan-step-action\">" + escapeHtml(step.action || "") + "</div><div class=\"task-plan-step-status muted\">" + escapeHtml(step.status || "") + "</div></div>";
+    els.taskPlanPanel.appendChild(div);
+  });
+}
+
+function renderTaskJournal(task) {
+  if (!els.taskJournalPanel) return;
+  if (!task.journal || !task.journal.length) {
+    els.taskJournalPanel.innerHTML = "<p class=\"muted\">Журнал пуст.</p>";
+    return;
+  }
+  els.taskJournalPanel.innerHTML = "";
+  task.journal.forEach((entry) => {
+    const div = document.createElement("div");
+    div.className = "task-journal-entry";
+    const time = entry.ts ? new Date(entry.ts * 1000).toLocaleTimeString("ru-RU") : "";
+    div.innerHTML = "<div class=\"task-journal-entry-header\"><span class=\"task-journal-step\">Шаг " + (entry.step || "—") + "</span><span class=\"task-journal-time muted\">" + time + "</span><span class=\"task-journal-type\">" + escapeHtml(entry.type || "log") + "</span></div><div class=\"task-journal-content\">" + escapeHtml(entry.text || "") + "</div>";
+    els.taskJournalPanel.appendChild(div);
+  });
+  els.taskJournalPanel.scrollTop = els.taskJournalPanel.scrollHeight;
+}
+
+function renderTaskResults(task) {
+  if (!els.taskResultsPanel) return;
+  const files = (task.results && task.results.files) || [];
+  if (!files.length) {
+    els.taskResultsPanel.innerHTML = "<p class=\"muted\">Результатов пока нет.</p>";
+    return;
+  }
+  els.taskResultsPanel.innerHTML = "";
+  files.forEach((file) => {
+    const div = document.createElement("div");
+    div.className = "task-result-file";
+    const info = document.createElement("div");
+    info.className = "task-result-file-info";
+    const name = document.createElement("div");
+    name.className = "task-result-file-name";
+    name.textContent = file.title || file.name || "Файл";
+    const meta = document.createElement("div");
+    meta.className = "task-result-file-meta muted";
+    meta.textContent = [file.type, file.size].filter(Boolean).join(" · ");
+    info.appendChild(name);
+    info.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "task-result-file-actions";
+    if (file.type === "папка") {
+      const note = document.createElement("span");
+      note.className = "muted";
+      note.textContent = "папка";
+      actions.appendChild(note);
+    } else {
+      const url = taskFileUrl(task.id, file.path || file.name || "");
+      const open = document.createElement("a");
+      open.className = "btn btn-primary btn-sm";
+      open.href = url;
+      open.target = "_blank";
+      open.rel = "noopener";
+      open.textContent = "Открыть";
+      const save = document.createElement("a");
+      save.className = "btn btn-ghost btn-sm";
+      save.href = url;
+      save.download = file.name || "result";
+      save.textContent = "Сохранить";
+      actions.appendChild(open);
+      actions.appendChild(save);
+    }
+    div.appendChild(info);
+    div.appendChild(actions);
+    els.taskResultsPanel.appendChild(div);
+  });
+}
+
+function taskFileUrl(taskId, name) {
+  return "/api/tasks/" + encodeURIComponent(taskId || "") +
+    "/file?name=" + encodeURIComponent(name || "");
+}
+
+function escapeHtml(text) {
+  const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function sendNewTask() {
+  const goal = els.newTaskGoal.value.trim();
+  const project = els.newTaskProject.value.trim();
+  if (!goal) {
+    els.newTaskError.textContent = "Опишите цель задачи.";
+    els.newTaskError.hidden = false;
+    return;
+  }
+  if (!wsOpen()) {
+    els.newTaskError.textContent = "Нет связи с ядром.";
+    els.newTaskError.hidden = false;
+    return;
+  }
+  ws.send(JSON.stringify({ type: "task-start", goal: goal, project: project || null, settings: taskSettings }));
+  closeNewTaskModal();
+}
+
+// Event handlers
+if (els.newTaskBtn) {
+  els.newTaskBtn.addEventListener("click", () => openNewTaskModal(null));
+}
+if (els.newTaskCancel) {
+  els.newTaskCancel.addEventListener("click", closeNewTaskModal);
+}
+if (els.newTaskForm) {
+  els.newTaskForm.addEventListener("submit", (e) => { e.preventDefault(); sendNewTask(); });
+}
+if (els.taskSettingsBtn) {
+  els.taskSettingsBtn.addEventListener("click", openTaskSettingsModal);
+}
+if (els.taskCloseBtn) {
+  els.taskCloseBtn.addEventListener("click", () => {
+    if (els.taskDetail) els.taskDetail.hidden = true;
+  });
+}
+if (els.taskStopBtn) {
+  els.taskStopBtn.addEventListener("click", () => {
+    if (taskData) stopTask(taskData.id);
+  });
+}
+if (els.taskConfirmYes) {
+  els.taskConfirmYes.addEventListener("click", () => answerTaskConfirm(true));
+}
+if (els.taskConfirmNo) {
+  els.taskConfirmNo.addEventListener("click", () => answerTaskConfirm(false));
+}
+if (els.taskTabs) {
+  els.taskTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-task-tab]");
+    if (btn) switchTaskTab(btn.dataset.taskTab);
+  });
+}
+if (els.taskSettingsCancel) {
+  els.taskSettingsCancel.addEventListener("click", closeTaskSettingsModal);
+}
+if (els.taskSettingsForm) {
+  els.taskSettingsForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    taskSettings.model = els.taskModel.value;
+    taskSettings.checkerModel = els.taskCheckerModel.value;
+    taskSettings.maxSteps = parseInt(els.taskMaxSteps.value, 10) || 80;
+    taskSettings.maxBreaks = parseInt(els.taskMaxBreaks.value, 10) || 15;
+    taskSettings.maxHelpers = parseInt(els.taskMaxHelpers.value, 10) || 4;
+    taskSettings.budget = els.taskBudget.value;
+    taskSettings.stepsPerHelper = parseInt(els.taskStepsPerHelper.value, 10) || 60;
+    taskSettings.autoExecute = els.taskAutoExecute.checked;
+    taskSettings.selfCheck = els.taskSelfCheck.checked;
+    taskSettings.learn = els.taskLearn.checked;
+    closeTaskSettingsModal();
+  });
+}
+
+// Try buttons in help section
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".try-btn");
+  if (btn) {
+    const presetId = btn.dataset.try;
+    const preset = TASK_IDEAS.find((i) => i.id === presetId);
+    if (preset) openNewTaskModal(preset);
+  }
+});
 
 (function init() {
   try {
@@ -1612,6 +2120,7 @@ function connect() {
   els.evDate.value = isoDay(new Date());
   selectedDay = isoDay(new Date());
   defaultReminderWhen();
+  renderIdeas();
   connect();
 })();
 
