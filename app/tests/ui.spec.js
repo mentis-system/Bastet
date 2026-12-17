@@ -11,17 +11,17 @@ function watchErrors(page, bag) {
   page.on('pageerror', (err) => bag.push('pageerror: ' + err.message));
 }
 
-const REAL_VIEWS = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory', 'reminders', 'tasks'];
+const REAL_VIEWS = ['chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory', 'reminders', 'tasks', 'phone'];
 
 test.describe('Bastet sidebar restructure', () => {
-  test('UI loads with no console errors; 8 groups; 32 inactive items', async ({ page }) => {
+  test('UI loads with no console errors; 8 groups; 31 inactive items', async ({ page }) => {
     const errors = [];
     watchErrors(page, errors);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('#view-chat')).toBeVisible();
     await expect(page.locator('#nav .nav-group-title')).toHaveCount(8);
-    await expect(page.locator('#nav .nav-item.is-inactive')).toHaveCount(32);
+    await expect(page.locator('#nav .nav-item.is-inactive')).toHaveCount(31);
     await expect(page.locator('#firstStepsBtn')).toBeVisible();
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
@@ -210,6 +210,36 @@ test.describe('Bastet sidebar restructure', () => {
     const blocking = results.violations.filter((v) =>
       ['serious', 'critical'].includes(v.impact));
     expect(blocking.map((v) => v.id + ': ' + v.help)).toEqual([]);
+
+    expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
+  });
+
+  test('пульт с телефона: экран подключения и PWA-файлы отдаются', async ({ page }) => {
+    const errors = [];
+    watchErrors(page, errors);
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+    // Экран «Подключение» открывается и объясняет, что делать.
+    await page.locator('#nav .nav-item[data-view="phone"]').click();
+    await expect(page.locator('#view-phone')).toBeVisible();
+    await expect(page.locator('#phoneStatus')).not.toBeEmpty({ timeout: 10000 });
+    await expect(page.locator('#phoneSteps li')).toHaveCount(4);
+
+    // PWA-обвязка: манифест и service worker на месте, с нужными типами.
+    const manifest = await page.request.get('/manifest.webmanifest');
+    expect(manifest.ok()).toBeTruthy();
+    expect(manifest.headers()['content-type']).toContain('application/manifest+json');
+    const manifestData = await manifest.json();
+    expect(manifestData.name).toContain('Бастет');
+    expect(manifestData.display).toBe('standalone');
+    expect(manifestData.icons.length).toBeGreaterThanOrEqual(2);
+
+    const sw = await page.request.get('/sw.js');
+    expect(sw.ok()).toBeTruthy();
+    expect(sw.headers()['content-type']).toContain('javascript');
+
+    // Ссылка на манифест в разметке — иначе телефон не предложит установку.
+    await expect(page.locator('link[rel="manifest"]')).toHaveCount(1);
 
     expect(errors, 'console/page errors:\n' + errors.join('\n')).toEqual([]);
   });

@@ -6,6 +6,11 @@
 <title>Bastet — студия</title>
 <link rel="icon" href="/icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#14161a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="/design/tokens.css">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -55,7 +60,7 @@
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Руки">Руки</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Устройства">Устройства</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Серверы">Серверы</button>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Подключение">Подключение</button>
+      <button type="button" class="nav-item" data-view="phone">Подключение</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Идеи Бастет">Идеи Бастет</button>
 
       <span class="nav-group-title">Знания</span>
@@ -729,6 +734,42 @@
           <p class="form-error" id="moneyError" role="alert" hidden></p>
           <p class="muted" id="moneyStatus" role="status"></p>
         </form>
+      </div>
+    </section>
+
+    <!-- Пульт с телефона (релиз 1): подключение по локальной сети -->
+    <section class="view" id="view-phone" aria-label="Подключение телефона">
+      <p class="view-lead">Телефон работает как пульт: тот же интерфейс и те же данные,
+        но из домашней сети. Доступ закрыт кодом, который выдаёт компьютер.</p>
+
+      <div class="card">
+        <h2 class="card-title">Подключить телефон</h2>
+        <div id="phonePanel" class="phone-panel">
+          <p class="muted" id="phoneStatus">Проверяю режим локальной сети…</p>
+          <div class="phone-qr-wrap" id="phoneQrWrap" hidden>
+            <div id="phoneQr" class="phone-qr" role="img" aria-label="QR-код для подключения телефона"></div>
+            <div class="phone-qr-side">
+              <p class="muted">Наведите камеру телефона на код — откроется Бастет.</p>
+              <p class="phone-url" id="phoneUrl"></p>
+              <p class="muted" id="phoneTokenLabel"></p>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-primary btn-sm" id="phoneRefreshBtn">Обновить</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="phoneCopyBtn" hidden>Скопировать ссылку</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="phoneCertBtn" hidden>Скачать сертификат</button>
+          </div>
+          <p class="form-error" id="phoneError" role="alert" hidden></p>
+        </div>
+        <ol class="help-list" id="phoneSteps">
+          <li>Компьютер и телефон — в одной домашней сети (Wi-Fi).</li>
+          <li>Первый раз отсканируйте код и подтвердите в Chrome предупреждение
+            о сертификате — без этого не будет ни микрофона, ни офлайн-режима.</li>
+          <li>В Chrome откройте меню и выберите «Установить приложение» —
+            Бастет появится на домашнем экране телефона.</li>
+          <li>Дальше работает как обычное приложение: диалог, календарь, деньги,
+            память, напоминания и задачи.</li>
+        </ol>
       </div>
     </section>
 

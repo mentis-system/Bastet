@@ -7,3 +7,5 @@ websockets>=15
 vosk          # offline STT, needs model files (e.g. vosk-model-small-ru)
 piper-tts     # offline TTS, needs .onnx voices ('import piper' deprecated in favor of piper_tts)
 pywebview     # desktop shell wrapping core+UI
+cryptography  # own CA + server certificate for the phone remote (HTTPS in LAN)
+qrcode        # QR code for pairing the phone with the computer

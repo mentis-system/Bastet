@@ -1,50 +1,50 @@
-feature,area,priority,original,clone,notes
-Voice conversation by name with interruption,conversation,must,yes,partial,browser Web Speech loop (dictation + spoken replies + barge-in stop) wired; offline Vosk/Piper providers exist behind interfaces with honest not-configured statuses on Python 3.14 (wheels missing), server path 3.11/3.12
-Text chat with images and diagrams in replies,conversation,must,yes,partial,text chat works end-to-end (slice); images/diagrams pending
-Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,partial,"BYOK operator presets (OpenAI/Gemini/OpenRouter/DeepSeek/Groq/Mistral/Ollama/custom) with address/model prefill, real key check via GET /models, key stored only on device; BYOK replies go to the operator's /chat/completions; local runtime probe works, local replies need a running local runtime"
-Vendor subscription cloud brain (no key knowledge needed),business,must,no,no,our subscription service; main revenue, keys held by vendor
-Self-installed local AI by capable customer,business,must,no,no,client installs runtime himself; we give wizard and supported list
-Paid specialist setup service (local AI/server),business,could,no,no,white-glove onboarding for a fee
-First-run wizard finds server/model,setup,must,yes,no,LAN discovery on own network
-Risky actions ask Yes before doing,safety,must,yes,partial,"подтверждение владельца есть для пересекающихся событий (F04) и для шага задачи (F08); единого мастера подтверждений для всех рискованных действий пока нет"
-Calendar month/list and voice add with confirmation,calendar,must,yes,partial,manual month grid + day list + add with overlap conflict warning and pending confirm card + undo; voice add by phrase pending brain parsing
-Money income/expense/balance/categories/graph by period,money,must,yes,partial,"income/expense/plan records with amounts in minor units of their own currency (USD/EUR first + GBP/CHF/PLN/CZK/HUF/SEK/NOK/DKK/AED/TRY/UAH/KZT/RUB), period tabs (day/week/month/year), currency filter tabs, per-currency totals/balance (never cross-summed), category totals and bars, European amount format 1.234,56; budgets as plans = 'plan' kind"
-Memory notes with change history,memory,must,yes,partial,"notes with supersede chain (a correction keeps the old record visible), search and kind filter, soul and constitution, only current notes feed the brain context"
-Reminders alarms timers clocks,reminders,must,yes,partial,"reminder / alarm / timer in one table, scheduler ticks every second and broadcasts the firing, repeat daily or weekly, chat phrases 'напомни … через 10 минут' / 'в 18:30' / 'будильник на 7:00'; world clocks not yet"
-Background big tasks with plan steps and journal,tasks,must,yes,yes,"план из шагов, карта N из M, журнал, результаты и файлы результата; шаг требует «Да» владельца; стоп/отказ обрабатываются; проверено e2e + smoke (F08)"
-Widget with avatar states and hide,ui,must,yes,partial,shell widget with orb states (idle/listening/thinking/speaking) + FAB entry + voice panel (active ears/voice, speak toggle, stop); voice-driven listening state works in browser loop
-Studio settings with search and feature toggles,ui,must,yes,no,
-Characters team with own voices and speed,characters,must,yes,no,own names/voices/images only
-Owner voice verification (ours only),security,must,no,no,unique differentiator; strangers not served
-Git-based shared memory via customer private GitHub,memory,must,no,no,unique; no servers; key local only
-OCR of screen text photo and scans,documents,should,yes,no,amounts never auto-posted without confirm
-Print by voice,documents,should,yes,no,
-Route building in external maps (modes),navigation,should,yes,no,map provides time and turns
-QR barcode and marking scanner,scanner,should,yes,no,phone/web camera
-Close contacts messages files calls,contacts,should,yes,no,own channels only
-Family shared budget,family,should,yes,no,
-Child mode and senior-friendly mode,modes,should,yes,no,profile presets for customer
-Mail connect read and reply,mail,should,yes,no,via customer mailbox credentials
-Radio and own music playback,media,should,yes,no,
-Full-screen visual scenes (particles),ui,should,yes,no,own generated assets only
-Email of progress done list (todo achievements), productivity,could,yes,no,
-Company tasks to employees/work orders,work,could,yes,no,customer profile only
-Light CRM deals next step who owes,work,could,yes,no,customer profile only
-Mailing to clients/employees each own letter,work,could,yes,no,
-Website builder and site chat widget,work,could,yes,no,
-Business kits (cafe / booking),work,could,yes,no,presets not core
-Plugins skills MCP servers,extensibility,could,yes,no,own permission model
-Password vault and full snapshot restore,security,could,yes,no,
-Smart home Home Assistant TV devices,home,could,yes,no,customer hardware dependent
-Multi-device one assistant LAN offline mode,devices,could,yes,no,own sync not original site
-Original servers accounts balance and domains,independence,skip,yes,skip,proprietary infrastructure not cloned
-Original characters voices images and texts,independence,skip,yes,skip,assets are theirs; we generate our own
-Original user network and partner marketplace,independence,skip,yes,skip,network effect is not rebuildable as dependency
-GitHub-account sign-in and private repo memory sync,sync,must,no,no,replace original site account; customer GitHub only
-Works with no server at all (offline core),architecture,must,no,no,local-first: device works offline; sync transport is swappable
-Own-server sync as primary reliable path,sync,must,no,no,our own server module on customer machine; replace original server product
-GitHub git-memory as second sync module,sync,must,no,no,private repo of customer; backup/transfer/no-server mode
-Phone/tablet profile cloud-brain only,profiles,must,no,no,battery friendly; sync via own server/path
-PC profile local brain plus cloud fallback,profiles,must,no,no,Ollama/llama.cpp/LM Studio/vLLM class local runtimes
-Optional own 24/7 server module on customer machine,profiles,could,no,no,replace original server product with our open module
-Modular brain/ears/voice providers per device,architecture,must,no,partial,brain (echo/subscription/byok/local) + ears (browser/vosk) + voice (browser/piper/none) all behind interfaces with select round-trips; offline wheels pending on server Python
+feature,area,priority,original,clone,release,notes
+Voice conversation by name with interruption,conversation,must,yes,partial,r1,"browser Web Speech loop (dictation + spoken replies + barge-in stop) wired; offline Vosk/Piper providers exist behind interfaces with honest not-configured statuses on Python 3.14 (wheels missing), server path 3.11/3.12"
+Text chat with images and diagrams in replies,conversation,must,yes,partial,r1,text chat works end-to-end (slice); images/diagrams pending
+Choose brain: local model in network/on PC or cloud by own key,setup,must,yes,partial,r1,"BYOK operator presets (OpenAI/Gemini/OpenRouter/DeepSeek/Groq/Mistral/Ollama/custom) with address/model prefill, real key check via GET /models, key stored only on device; BYOK replies go to the operator's /chat/completions; local runtime probe works, local replies need a running local runtime"
+Vendor subscription cloud brain (no key knowledge needed),business,must,no,no,r2,"our subscription service; main revenue, keys held by vendor"
+Self-installed local AI by capable customer,business,must,no,no,r1,client installs runtime himself; we give wizard and supported list
+Paid specialist setup service (local AI/server),business,could,no,no,r3,white-glove onboarding for a fee
+First-run wizard finds server/model,setup,must,yes,no,r1,LAN discovery on own network
+Risky actions ask Yes before doing,safety,must,yes,partial,r1,подтверждение владельца есть для пересекающихся событий (F04) и для шага задачи (F08); единого мастера подтверждений для всех рискованных действий пока нет
+Calendar month/list and voice add with confirmation,calendar,must,yes,partial,r1,manual month grid + day list + add with overlap conflict warning and pending confirm card + undo; voice add by phrase pending brain parsing
+Money income/expense/balance/categories/graph by period,money,must,yes,partial,r1,"income/expense/plan records with amounts in minor units of their own currency (USD/EUR first + GBP/CHF/PLN/CZK/HUF/SEK/NOK/DKK/AED/TRY/UAH/KZT/RUB), period tabs (day/week/month/year), currency filter tabs, per-currency totals/balance (never cross-summed), category totals and bars, European amount format 1.234,56; budgets as plans = 'plan' kind"
+Memory notes with change history,memory,must,yes,partial,r1,"notes with supersede chain (a correction keeps the old record visible), search and kind filter, soul and constitution, only current notes feed the brain context"
+Reminders alarms timers clocks,reminders,must,yes,partial,r1,"reminder / alarm / timer in one table, scheduler ticks every second and broadcasts the firing, repeat daily or weekly, chat phrases 'напомни … через 10 минут' / 'в 18:30' / 'будильник на 7:00'; world clocks not yet"
+Background big tasks with plan steps and journal,tasks,must,yes,yes,r1,"план из шагов, карта N из M, журнал, результаты и файлы результата; шаг требует «Да» владельца; стоп/отказ обрабатываются; проверено e2e + smoke (F08)"
+Widget with avatar states and hide,ui,must,yes,partial,r1,"shell widget with orb states (idle/listening/thinking/speaking) + FAB entry + voice panel (active ears/voice, speak toggle, stop); voice-driven listening state works in browser loop"
+Studio settings with search and feature toggles,ui,must,yes,no,r1,
+Characters team with own voices and speed,characters,must,yes,no,r1,own names/voices/images only
+Owner voice verification (ours only),security,must,no,no,r1,unique differentiator; strangers not served
+Git-based shared memory via customer private GitHub,memory,must,no,no,r2,unique; no servers; key local only
+OCR of screen text photo and scans,documents,should,yes,no,r1,amounts never auto-posted without confirm
+Print by voice,documents,should,yes,no,r3,
+Route building in external maps (modes),navigation,should,yes,no,r2,map provides time and turns
+QR barcode and marking scanner,scanner,should,yes,no,r2,phone/web camera
+Close contacts messages files calls,contacts,should,yes,no,r2,own channels only
+Family shared budget,family,should,yes,no,r2,
+Child mode and senior-friendly mode,modes,should,yes,no,r3,profile presets for customer
+Mail connect read and reply,mail,should,yes,no,r2,via customer mailbox credentials
+Radio and own music playback,media,should,yes,no,r3,
+Full-screen visual scenes (particles),ui,should,yes,no,r3,own generated assets only
+Email of progress done list (todo achievements), productivity,could,yes,no,r3,
+Company tasks to employees/work orders,work,could,yes,no,r2,customer profile only
+Light CRM deals next step who owes,work,could,yes,no,r1,customer profile only
+Mailing to clients/employees each own letter,work,could,yes,no,r2,
+Website builder and site chat widget,work,could,yes,no,r3,
+Business kits (cafe / booking),work,could,yes,no,r3,presets not core
+Plugins skills MCP servers,extensibility,could,yes,no,r2,own permission model
+Password vault and full snapshot restore,security,could,yes,no,r2,
+Smart home Home Assistant TV devices,home,could,yes,no,r3,customer hardware dependent
+Multi-device one assistant LAN offline mode,devices,could,yes,no,r1,own sync not original site
+Original servers accounts balance and domains,independence,skip,yes,skip,never,proprietary infrastructure not cloned
+Original characters voices images and texts,independence,skip,yes,skip,never,assets are theirs; we generate our own
+Original user network and partner marketplace,independence,skip,yes,skip,never,network effect is not rebuildable as dependency
+GitHub-account sign-in and private repo memory sync,sync,must,no,no,r2,replace original site account; customer GitHub only
+Works with no server at all (offline core),architecture,must,no,no,r1,local-first: device works offline; sync transport is swappable
+Own-server sync as primary reliable path,sync,must,no,no,r2,our own server module on customer machine; replace original server product
+GitHub git-memory as second sync module,sync,must,no,no,r2,private repo of customer; backup/transfer/no-server mode
+Phone/tablet profile cloud-brain only,profiles,must,no,no,r2,battery friendly; sync via own server/path
+PC profile local brain plus cloud fallback,profiles,must,no,no,r1,Ollama/llama.cpp/LM Studio/vLLM class local runtimes
+Optional own 24/7 server module on customer machine,profiles,could,no,no,r2,replace original server product with our open module
+Modular brain/ears/voice providers per device,architecture,must,no,partial,r1,brain (echo/subscription/byok/local) + ears (browser/vosk) + voice (browser/piper/none) all behind interfaces with select round-trips; offline wheels pending on server Python

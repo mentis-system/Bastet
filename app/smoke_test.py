@@ -92,7 +92,7 @@ async def main() -> int:
         await core.handle_ws(ws)
 
     async def http_conn(connection, request):
-        return await srv_mod.http_handler(core, request)
+        return await srv_mod.http_handler(core, request, connection=connection)
 
     async with serve(handler, "127.0.0.1", TEST_PORT, process_request=http_conn):
         # HTTP: UI + tokens served (sync urllib offloaded to a thread so it
@@ -125,12 +125,45 @@ async def main() -> int:
             assert presets["ollama"]["needs_key"] is False, presets["ollama"]
             print("byok presets:", sorted(presets), flush=True)
 
-            # probe without a key: honest failure, nothing saved
-            await ws.send(json.dumps({"type": "probe-byok",
-                                      "config": {"byok_preset": "openai"}}))
+            # Проверка ключа: поднимаем локальный «оператор», который отвечает
+            # 401 так же, как настоящий API без ключа. Тест не должен зависеть
+            # от интернета — иначе он ломается на медленной сети.
+            import http.server as _http
+            import threading as _threading
+
+            class _FakeOperator(_http.BaseHTTPRequestHandler):
+                def do_GET(self) -> None:  # noqa: N802 — имя задано HTTP-сервером
+                    self.send_response(401)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"invalid key"}}')
+
+                def log_message(self, *args: object) -> None:
+                    pass
+
+            fake_op = _http.HTTPServer(("127.0.0.1", 0), _FakeOperator)
+            fake_port = fake_op.server_address[1]
+            _threading.Thread(target=fake_op.serve_forever, daemon=True).start()
+            try:
+                await ws.send(json.dumps({"type": "probe-byok", "config": {
+                    "byok_url": f"http://127.0.0.1:{fake_port}/v1",
+                    "byok_key": "smoke-test-key"}}))
+                msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+                assert msg["type"] == "byok-probe" and msg.get("ok") is False, msg
+                assert "401" in (msg.get("error") or ""), msg
+                print("byok probe (local operator, no key):",
+                      (msg.get("error") or "")[:70], flush=True)
+            finally:
+                fake_op.shutdown()
+                fake_op.server_close()
+
+            # Проба без адреса — честный отказ без обращения к сети
+            await ws.send(json.dumps({"type": "probe-byok", "config": {
+                "byok_url": "", "byok_key": ""}}))
             msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
             assert msg["type"] == "byok-probe" and msg.get("ok") is False, msg
-            print("byok probe (no key):", (msg.get("error") or "")[:70], flush=True)
+            print("byok probe (empty config):",
+                  (msg.get("error") or "")[:70], flush=True)
 
             # voice providers present in hello
             vs = hello.get("voice") or {}
@@ -604,6 +637,66 @@ async def main() -> int:
             rsnap = await _wait_reminders(ws)
             assert rsnap["reminders"] == [], rsnap["reminders"]
             print("REST /api/test/clear: OK", flush=True)
+
+            # --- Режим доступа: телефон в сети закрыт кодом -------------
+            # Из сети (не с самого компьютера) данные и канал событий
+            # требуют код, а тестовый сброс данных недоступен вовсе.
+            from websockets.datastructures import Headers as _Headers
+            from websockets.http11 import Request as _Request
+
+            class _Remote:
+                """Подключение не с этого компьютера (как телефон в сети)."""
+
+                remote_address = ("10.0.0.7", 55555)
+
+            class _Local:
+                remote_address = ("127.0.0.1", 55555)
+
+            def make_request(path: str, method: str = "GET") -> _Request:
+                return _Request(path, _Headers([("Host", "10.0.0.7")]),
+                                method, "HTTP/1.1")
+
+            token = core.lan_token()
+            assert token, "код доступа должен создаваться"
+
+            # без кода — отказ
+            resp = await srv_mod.http_handler(
+                core, make_request("/api/tasks"), connection=_Remote(),
+                require_token=True)
+            assert resp.status_code == 401, resp.status_code
+            # с кодом в query — доступ
+            resp = await srv_mod.http_handler(
+                core, make_request(f"/api/tasks?token={token}"), connection=_Remote(),
+                require_token=True)
+            assert resp.status_code == 200, resp.status_code
+            # с кодом в заголовке — доступ
+            req = _Request("/api/tasks", _Headers([
+                ("Host", "10.0.0.7"), ("X-Bastet-Token", token)]), "GET", "HTTP/1.1")
+            resp = await srv_mod.http_handler(core, req, connection=_Remote(),
+                                             require_token=True)
+            assert resp.status_code == 200, resp.status_code
+            # статика открыта: без неё телефон не загрузил бы интерфейс
+            resp = await srv_mod.http_handler(
+                core, make_request("/app.js"), connection=_Remote(),
+                require_token=True)
+            assert resp.status_code == 200, resp.status_code
+            # тестовый сброс данных из сети закрыт
+            resp = await srv_mod.http_handler(
+                core, make_request("/api/test/clear", "POST"), connection=_Remote(),
+                require_token=True)
+            assert resp.status_code == 403, resp.status_code
+            # с самого компьютера код не нужен
+            resp = await srv_mod.http_handler(
+                core, make_request("/api/tasks"), connection=_Local(),
+                require_token=True)
+            assert resp.status_code == 200, resp.status_code
+            # подмена Host (DNS-rebinding) блокируется
+            req = _Request("/api/tasks", _Headers([("Host", "evil.example")]),
+                           "GET", "HTTP/1.1")
+            resp = await srv_mod.http_handler(core, req, connection=_Remote(),
+                                             require_token=True)
+            assert resp.status_code == 403, resp.status_code
+            print("LAN access control (token/host/test-clear): OK", flush=True)
 
     ticker.cancel()
     print("SMOKE PASS", flush=True)

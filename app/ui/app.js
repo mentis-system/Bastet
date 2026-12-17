@@ -211,6 +211,31 @@ let listening = false;
 let recognition = null;
 let speakingNow = false;
 
+// --- LAN-режим: код доступа для телефона --------------------------------
+// Код приходит в ссылке (?token=...), хранится в sessionStorage и
+// добавляется к WebSocket и к REST-запросам. На самом компьютере
+// (127.0.0.1) код не нужен — запрос уходит без него.
+const ACCESS_TOKEN_KEY = "bastet-access-token";
+
+function accessToken() {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get("token");
+    if (fromUrl) {
+      sessionStorage.setItem(ACCESS_TOKEN_KEY, fromUrl);
+      return fromUrl;
+    }
+    return sessionStorage.getItem(ACCESS_TOKEN_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function withToken(path) {
+  const token = accessToken();
+  if (!token) return path;
+  return path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+}
+
 // --- S05 planner state ---
 let plannerData = null; // last snapshot from core
 let calYear = null;
@@ -1116,6 +1141,93 @@ function openConfig(providerId) {
   els.configCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+// --- Экран «Подключение»: пульт с телефона ------------------------------
+const phoneEls = {
+  status: $("#phoneStatus"),
+  qrWrap: $("#phoneQrWrap"),
+  qr: $("#phoneQr"),
+  url: $("#phoneUrl"),
+  tokenLabel: $("#phoneTokenLabel"),
+  error: $("#phoneError"),
+  refresh: $("#phoneRefreshBtn"),
+  copy: $("#phoneCopyBtn"),
+  cert: $("#phoneCertBtn"),
+};
+let phonePair = null;
+let installPrompt = null;
+
+function setPhoneError(text) {
+  if (!phoneEls.error) return;
+  phoneEls.error.textContent = text || "";
+  phoneEls.error.hidden = !text;
+}
+
+async function loadPhonePair() {
+  if (!phoneEls.status) return;
+  setPhoneError("");
+  phoneEls.status.textContent = "Проверяю режим локальной сети…";
+  try {
+    const response = await fetch("/api/pair", { headers: { "X-Bastet-Token": accessToken() } });
+    if (!response.ok) {
+      phoneEls.status.textContent = "";
+      setPhoneError(response.status === 403
+        ? "Данные подключения доступны только с компьютера владельца."
+        : "Не удалось получить данные подключения.");
+      return;
+    }
+    const data = await response.json();
+    phonePair = data;
+    if (!data.enabled) {
+      phoneEls.qrWrap.hidden = true;
+      phoneEls.copy.hidden = true;
+      phoneEls.cert.hidden = true;
+      phoneEls.status.textContent = "Доступ с телефона выключен. Включите его при запуске "
+        + "Бастет (ключ BASTET_LAN=1) — тогда появится код подключения.";
+      return;
+    }
+    phoneEls.qr.innerHTML = data.qr_svg || "";
+    phoneEls.url.textContent = data.url || "";
+    phoneEls.tokenLabel.textContent = "Код доступа: " + (data.token || "");
+    phoneEls.qrWrap.hidden = false;
+    phoneEls.copy.hidden = false;
+    phoneEls.cert.hidden = !(data.ca_pem && data.scheme === "https");
+    phoneEls.status.textContent = "Бастет на компьютере ждёт телефон: "
+      + (data.scheme || "https") + "://" + (data.ip || "") + ":" + (data.port || "");
+  } catch (_) {
+    phoneEls.status.textContent = "";
+    setPhoneError("Нет связи с ядром — подключение телефона сейчас недоступно.");
+  }
+}
+
+function copyPhoneLink() {
+  if (!phonePair || !phonePair.url) return;
+  const done = () => {
+    if (!phoneEls.copy) return;
+    phoneEls.copy.textContent = "Ссылка скопирована";
+    setTimeout(() => { phoneEls.copy.textContent = "Скопировать ссылку"; }, 2000);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(phonePair.url).then(done).catch(() => {});
+  }
+}
+
+function downloadPhoneCert() {
+  if (!phonePair || !phonePair.ca_pem) return;
+  const blob = new Blob([phonePair.ca_pem], { type: "application/x-pem-file" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "bastet-ca.crt";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(link.href);
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installPrompt = event;
+});
+
 function showView(name, title) {
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("is-visible"));
   const view = document.getElementById("view-" + name);
@@ -1136,6 +1248,7 @@ els.nav.addEventListener("click", (e) => {
   } else {
     showView(btn.dataset.view, btn.textContent.trim());
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b === btn));
+    if (btn.dataset.view === "phone") loadPhonePair();
   }
 });
 
@@ -1413,8 +1526,22 @@ byokEl("cfgByokPreset").addEventListener("change", (e) => {
 
 byokEl("byokProbeBtn").addEventListener("click", () => {
   if (!wsOpen()) { byokEl("byokProbeStatus").textContent = "Нет связи с ядром."; return; }
+  const cfg = collectionConfig("byok");
+  const preset = (byokPresets || {})[byokPresetId] || {};
+  // Без ключа уходить в сеть незачем: оператор всё равно ответит отказом.
+  // Говорим прямо и не тратим время пользователя на ожидание.
+  if (!cfg.byok_url) {
+    byokEl("byokProbeStatus").textContent =
+      "Укажите адрес оператора — без него проверять нечего.";
+    return;
+  }
+  if (preset.needs_key !== false && !cfg.byok_key) {
+    byokEl("byokProbeStatus").textContent =
+      "Вставьте ключ оператора: без него проверка не пройдёт.";
+    return;
+  }
   byokEl("byokProbeStatus").textContent = "Проверяю ключ у оператора…";
-  ws.send(JSON.stringify({ type: "probe-byok", config: collectionConfig("byok") }));
+  ws.send(JSON.stringify({ type: "probe-byok", config: cfg }));
 });
 
 els.configForm.addEventListener("submit", (e) => {
@@ -1918,7 +2045,7 @@ function switchTaskTab(tabName) {
 
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(proto + "//" + location.host + "/core/stream");
+  ws = new WebSocket(proto + "//" + location.host + withToken("/core/stream"));
   ws.addEventListener("open", () => setConn(true));
   ws.addEventListener("close", () => { setConn(false); setTimeout(connect, 2000); });
   ws.addEventListener("error", () => setConn(false));
@@ -2012,8 +2139,8 @@ function renderTaskResults(task) {
 }
 
 function taskFileUrl(taskId, name) {
-  return "/api/tasks/" + encodeURIComponent(taskId || "") +
-    "/file?name=" + encodeURIComponent(name || "");
+  return withToken("/api/tasks/" + encodeURIComponent(taskId || "") +
+    "/file?name=" + encodeURIComponent(name || ""));
 }
 
 function escapeHtml(text) {
@@ -2103,6 +2230,22 @@ document.addEventListener("click", (e) => {
     if (preset) openNewTaskModal(preset);
   }
 });
+
+if (phoneEls.refresh) {
+  phoneEls.refresh.addEventListener("click", loadPhonePair);
+}
+if (phoneEls.copy) {
+  phoneEls.copy.addEventListener("click", copyPhoneLink);
+}
+if (phoneEls.cert) {
+  phoneEls.cert.addEventListener("click", downloadPhoneCert);
+}
+
+// Service worker нужен только телефону: на компьютере (127.0.0.1)
+// офлайн-оболочка не нужна, а кэш только мешал бы обновлениям.
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
 
 (function init() {
   try {

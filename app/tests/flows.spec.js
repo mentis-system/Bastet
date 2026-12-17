@@ -37,6 +37,7 @@ async function openView(page, view) {
 
 const REAL_VIEWS = [
   'chat', 'planner', 'finance-personal', 'brain', 'voice', 'memory', 'reminders', 'tasks',
+  'phone',
 ];
 
 test.describe('F01 разговор', () => {

@@ -33,6 +33,7 @@ from core.brains import BYOK_PRESETS, ByokBrain, EchoBrain, LocalBrain, Subscrip
 from core.state import State
 from core.tasks import CONFIRM_TIMEOUT_SECONDS, TaskRunner
 from core.voice import build_voice_providers
+from core import lan
 
 import os
 
@@ -40,8 +41,15 @@ APP_DIR = Path(__file__).resolve().parent.parent
 UI_DIR = APP_DIR / "ui"
 STATE_DIR = APP_DIR / "state"
 DESIGN_DIR = APP_DIR.parent / "replica" / "design"
-HOST = os.getenv("BASTET_HOST", "0.0.0.0")
+# По умолчанию ядро слушает только сам компьютер: LAN-режим включается
+# явно (BASTET_LAN=1) и всегда с токеном — см. core/lan.py.
+HOST = os.getenv("BASTET_HOST", "127.0.0.1")
 PORT = int(os.getenv("BASTET_PORT", "8080"))
+# LAN-режим: отдельный слушатель для телефона (HTTPS + токен).
+LAN_ENABLED = os.getenv("BASTET_LAN", "0") not in ("0", "", "false", "no")
+LAN_HOST = os.getenv("BASTET_LAN_HOST", "0.0.0.0")
+LAN_PORT = int(os.getenv("BASTET_LAN_PORT", str(PORT + 1)))
+LAN_TLS = os.getenv("BASTET_LAN_TLS", "1") not in ("0", "", "false", "no")
 
 # Multi-currency money (F04): amounts are stored per record in minor units
 # of their own currency; different currencies are never summed together.
@@ -60,6 +68,11 @@ MEMORY_SOURCE_LABELS = {"voice": "голосом", "chat": "из чата",
                         "manual": "вручную"}
 SOUL_SETTING, CONSTITUTION_SETTING = "soul_text", "constitution_text"
 MEMORY_TEXT_MAX = 1000
+
+# Проверка ключа BYOK ходит к оператору по сети. Жёсткий предел нужен и для
+# продукта: при «зависшем» операторе кнопка «Проверить ключ» не должна
+# держать открытым диалог в студии — вернём честный ответ об ошибке.
+BYOK_PROBE_TIMEOUT = 12.0
 
 # Reminders (S09/F03): напоминание, будильник и таймер живут в одной
 # таблице. repeat=none — один раз; daily/weekly — переносятся на следующее
@@ -103,6 +116,20 @@ class Core:
         cfg["_active_voice"] = self.state.get_setting("active_voice", "browser") or "browser"
         (self.ears, self.voices,
          self.active_ears_id, self.active_voice_id) = build_voice_providers(cfg)
+
+    # --- LAN-режим: доступ с телефона -------------------------------------
+    def lan_token(self) -> str:
+        """Код доступа для телефона. Создаётся один раз и живёт в state."""
+        token = self.state.get_setting("lan_token", "")
+        if not token:
+            token = lan.new_token()
+            self.state.set_setting("lan_token", token)
+        return token
+
+    def lan_ca_pem(self) -> str:
+        """Сертификат локального CA — телефон должен ему довериться."""
+        ca_cert, _, _ = lan.ensure_certs(STATE_DIR / "certs", lan.lan_ip())
+        return ca_cert.read_text(encoding="utf-8")
 
     def _build_brains(self) -> dict:
         cfg = self.state.get_json_setting("brain_config", {})
@@ -989,7 +1016,17 @@ class Core:
                         api_key=cfg_in.get("byok_key") or saved.get("byok_key", ""),
                         model=cfg_in.get("byok_model") or preset.get("model", "") or saved.get("byok_model", ""),
                         preset=preset_id or "custom")
-                    res = await asyncio.to_thread(probe.check)
+                    try:
+                        res = await asyncio.wait_for(
+                            asyncio.to_thread(probe.check), timeout=BYOK_PROBE_TIMEOUT)
+                    except (asyncio.TimeoutError, TimeoutError):
+                        res = {"ok": False, "models": [],
+                               "error": "Оператор не отвечает дольше "
+                                        f"{int(BYOK_PROBE_TIMEOUT)} секунд — "
+                                        "проверьте адрес и интернет"}
+                    except Exception as exc:  # noqa: BLE001 — проба не должна ронять ядро
+                        res = {"ok": False, "models": [],
+                               "error": f"Не удалось проверить ключ: {exc}"}
                     await ws.send(json.dumps({"type": "byok-probe", **res},
                                              ensure_ascii=False))
                 elif kind == "probe":
@@ -1237,7 +1274,12 @@ def _static_response(core: Core, path: str) -> Response:
                         ("Файл не найден: " + path).encode("utf-8"))
     body = p.read_bytes()
     ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-    if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+    if p.name == "manifest.webmanifest":
+        ctype = "application/manifest+json; charset=utf-8"
+    elif p.name == "sw.js":
+        ctype = "text/javascript"
+    if ctype.startswith("text/") or ctype in ("application/javascript", "application/json",
+                                              "text/javascript"):
         ctype += "; charset=utf-8"
     return Response(200, "OK", Headers([("Content-Type", ctype)]), body)
 
@@ -1249,12 +1291,105 @@ def _parse_query(path: str) -> tuple[str, str]:
     return path, ""
 
 
-async def http_handler(core: Core, request) -> Response:
+def _request_token(request, qs: str) -> str:
+    """Токен доступа: из query-параметра или заголовка X-Bastet-Token."""
+    values = urllib.parse.parse_qs(qs)
+    for value in values.get("token", []):
+        if value:
+            return value.strip()
+    headers = getattr(request, "headers", None)
+    if headers is not None:
+        try:
+            header = headers.get("X-Bastet-Token") or ""
+        except Exception:  # noqa: BLE001 — заголовки могут отсутствовать
+            header = ""
+        if header.strip():
+            return header.strip()
+    return ""
+
+
+def _peer_is_local(connection) -> bool:
+    """Клиент на самом компьютере — доверенный (без токена)."""
+    return lan.is_loopback(lan.client_ip(connection))
+
+
+def _host_allowed(request) -> bool:
+    """Защита от подмены Host (DNS-rebinding): ждём только IP/localhost."""
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return True
+    try:
+        host = (headers.get("Host") or "").strip()
+    except Exception:  # noqa: BLE001
+        return True
+    if not host:
+        return True
+    hostname = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    hostname = hostname.strip("[]")
+    if hostname in ("localhost", ""):
+        return True
+    try:
+        import ipaddress
+
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        return False
+
+
+def _pair_payload(core: Core) -> dict:
+    """Данные для подключения телефона: адрес, токен, QR, сертификат."""
+    ip = lan.lan_ip()
+    token = core.lan_token()
+    scheme = "https" if LAN_TLS else "http"
+    url = f"{scheme}://{ip}:{LAN_PORT}/?token={token}&pwa=1"
+    return {
+        "enabled": LAN_ENABLED,
+        "ip": ip,
+        "port": LAN_PORT,
+        "scheme": scheme,
+        "token": token,
+        "url": url,
+        "qr_svg": lan.qr_svg(url).decode("utf-8"),
+        "ca_pem": core.lan_ca_pem(),
+    }
+
+
+async def http_handler(core: Core, request, connection=None,
+                       require_token: bool = False) -> Response:
     path, qs = _parse_query(request.path)
+    # Код доступа защищает данные и канал событий. Статика (HTML/CSS/JS)
+    # остаётся открытой: без неё телефон не смог бы загрузить интерфейс,
+    # ведь токен из ссылки не переносится на вложенные запросы.
+    protected = (path.startswith("/api/") or path.startswith("/ws")
+                 or path == "/core/stream")
+    # Тестовый сброс данных недоступен из сети вовсе — даже с верным кодом.
+    if path == "/api/test/clear" and not _peer_is_local(connection):
+        return Response(403, "Forbidden",
+                        Headers([("Content-Type", "text/plain; charset=utf-8")]),
+                        "Только с компьютера владельца".encode("utf-8"))
+    if require_token and protected and not _peer_is_local(connection):
+        if not _host_allowed(request):
+            return Response(403, "Forbidden",
+                            Headers([("Content-Type", "text/plain; charset=utf-8")]),
+                            "Host не распознан".encode("utf-8"))
+        if not lan.token_matches(core.lan_token(), _request_token(request, qs)):
+            return Response(401, "Unauthorized",
+                            Headers([("Content-Type", "text/plain; charset=utf-8")]),
+                            "Нужен код доступа".encode("utf-8"))
     if path.startswith("/ws") or path == "/core/stream":
         return None  # let websockets upgrade
     if path == "/api/health" and request.method == "GET":
         body = json.dumps({"status": "ok", "ts": time.time()}, ensure_ascii=False).encode("utf-8")
+        return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
+    if path == "/api/pair" and request.method == "GET":
+        # Данные для подключения телефона видит только сам компьютер:
+        # код доступа не должен утекать в сеть.
+        if not _peer_is_local(connection):
+            return Response(403, "Forbidden",
+                            Headers([("Content-Type", "text/plain; charset=utf-8")]),
+                            "Только с компьютера владельца".encode("utf-8"))
+        body = json.dumps(_pair_payload(core), ensure_ascii=False).encode("utf-8")
         return Response(200, "OK", Headers([("Content-Type", "application/json; charset=utf-8")]), body)
     if path == "/api/tasks" and request.method == "GET":
         snap = await asyncio.to_thread(core.list_tasks_request)
@@ -1308,18 +1443,54 @@ async def main() -> None:
         await core.handle_ws(ws)
 
     async def http_conn(connection, request):
-        return await http_handler(core, request)
+        return await http_handler(core, request, connection=connection)
 
+    async def lan_http_conn(connection, request):
+        return await http_handler(core, request, connection=connection,
+                                 require_token=True)
+
+    # Локальный слушатель: только сам компьютер, без кода доступа.
     async with serve(handler, HOST, PORT, process_request=http_conn) as server:
         print(f"Bastet core: http://{HOST}:{PORT}/  ws://{HOST}:{PORT}/core/stream")
         ticker = asyncio.create_task(core.reminder_loop())
         # Прогрев сетевых проб провайдеров — чтобы первый клиент не ждал.
         warmup = asyncio.create_task(core.warm_provider_statuses())
+        lan_task = None
+        if LAN_ENABLED:
+            lan_task = asyncio.create_task(_serve_lan(core, handler, lan_http_conn))
         try:
             await server.serve_forever()
         finally:
             ticker.cancel()
             warmup.cancel()
+            if lan_task is not None:
+                lan_task.cancel()
+                try:
+                    await lan_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
+
+
+async def _serve_lan(core: Core, handler, lan_http_conn) -> None:
+    """Слушатель для телефона: HTTPS со своим CA + обязательный код доступа.
+
+    Отдельный порт: локальный остаётся без кода, в сети код нужен всегда.
+    """
+    ssl_ctx = None
+    scheme = "http"
+    if LAN_TLS:
+        ca_cert, srv_cert, srv_key = lan.ensure_certs(STATE_DIR / "certs", lan.lan_ip())
+        ssl_ctx = lan.tls_context(srv_cert, srv_key)
+        scheme = "https"
+    async with serve(handler, LAN_HOST, LAN_PORT, process_request=lan_http_conn,
+                     ssl=ssl_ctx) as server:
+        token = core.lan_token()
+        print(f"Bastet LAN: {scheme}://{lan.lan_ip()}:{LAN_PORT}/  (код доступа обязателен)")
+        print(f"  код доступа: {token}")
+        if LAN_TLS:
+            print(f"  сертификат CA: {ca_cert}")
+        print(f"  подключение телефона: {scheme}://{lan.lan_ip()}:{LAN_PORT}/?token={token}&pwa=1")
+        await server.serve_forever()
 
 
 if __name__ == "__main__":
