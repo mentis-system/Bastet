@@ -108,6 +108,20 @@ class State:
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS client_notes (
+                    id TEXT PRIMARY KEY,
+                    client TEXT NOT NULL,
+                    company TEXT,
+                    text TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'note'
+                        CHECK (kind IN ('note','call','deal')),
+                    phone TEXT,
+                    email TEXT,
+                    source TEXT NOT NULL DEFAULT 'manual'
+                        CHECK (source IN ('voice','chat','manual')),
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_clients_created ON client_notes(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at);
                 CREATE INDEX IF NOT EXISTS idx_money_date ON money_records(occurred_on DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_updated ON memory_notes(updated_at DESC);
@@ -415,6 +429,46 @@ class State:
     def active_memory_context(self, limit: int = 40) -> list[dict]:
         """Current notes for the brain system context, newest first."""
         return self.list_memory(limit=limit)
+
+    # --- client notes (CRM-lite, «Руки» релиза 1) --------------------------
+    def add_client_note(self, client: str, text: str, kind: str = "note",
+                        company: str | None = None, phone: str | None = None,
+                        email: str | None = None,
+                        source: str = "manual") -> dict:
+        row = {
+            "id": str(uuid.uuid4()),
+            "client": client,
+            "company": company,
+            "text": text,
+            "kind": kind if kind in ("note", "call", "deal") else "note",
+            "phone": phone,
+            "email": email,
+            "source": source,
+        }
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO client_notes(id, client, company, text, kind, "
+                "phone, email, source, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (row["id"], client, company, text, row["kind"], phone, email,
+                 source, time.time()),
+            )
+        return dict(row, created_at=time.time())
+
+    def list_client_notes(self, limit: int = 100, search: str = "") -> list[dict]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, client, company, text, kind, phone, email, source, "
+                "created_at FROM client_notes ORDER BY created_at DESC LIMIT ?",
+                (limit,)).fetchall()
+        notes = [dict(r) for r in rows]
+        needle = (search or "").strip().casefold()
+        if needle:
+            notes = [n for n in notes
+                     if needle in (n["client"] or "").casefold()
+                     or needle in (n["company"] or "").casefold()
+                     or needle in (n["text"] or "").casefold()]
+        return notes
 
     # --- reminders (S09/F03) -----------------------------------------------
     # A reminder is "active" while it still has an upcoming occurrence.

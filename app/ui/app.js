@@ -29,6 +29,12 @@ const els = {
   configError: $("#configError"),
   probeBtn: $("#probeBtn"),
   stubTitle: $("#stubTitle"),
+  toolsList: $("#toolsList"),
+  toolsCount: $("#toolsCount"),
+  toolConfirmCard: $("#toolConfirmCard"),
+  toolConfirmText: $("#toolConfirmText"),
+  toolConfirmYes: $("#toolConfirmYes"),
+  toolConfirmNo: $("#toolConfirmNo"),
   themeToggle: $("#themeToggle"),
   earsGrid: $("#earsGrid"),
   voiceGrid: $("#voiceGrid"),
@@ -120,6 +126,9 @@ const els = {
   reminderRepeat: $("#reminderRepeat"),
   reminderError: $("#reminderError"),
   reminderStatus: $("#reminderStatus"),
+  alarmBanner: $("#alarmBanner"),
+  alarmBannerText: $("#alarmBannerText"),
+  alarmStopBtn: $("#alarmStopBtn"),
 
   // --- F08 tasks ---
   newTaskBtn: $("#newTaskBtn"),
@@ -411,6 +420,107 @@ function bargeIn() {
   stopSpeaking();
   if (wsOpen()) ws.send(JSON.stringify({ type: "interrupted" }));
   setWidgetState("idle");
+}
+
+// --- Бесплатный звук будильника (Web Audio API: без файлов и лицензий) ---
+// Цикл: 5 секунд сигнала → 2 секунды тишины → повтор, пока не нажмут «Выключить».
+const alarmSound = { ctx: null, master: null, active: false, loopTimer: null };
+const ALARM_BURST_SEC = 5;   // сколько секунд звучит сигнал
+const ALARM_PAUSE_SEC = 2;   // пауза между циклами
+
+function getAlarmCtx() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!alarmSound.ctx) alarmSound.ctx = new Ctx();
+  if (alarmSound.ctx.state === "suspended") alarmSound.ctx.resume();
+  return alarmSound.ctx;
+}
+
+// Один рывок длительностью durationSec: два чередующихся тона (тревожная сирена).
+function scheduleAlarmBurst(ctx, master, durationSec) {
+  const pulse = 0.28;
+  const startAt = ctx.currentTime + 0.03;
+  const freqA = 880, freqB = 1175;
+  let t = startAt;
+  let i = 0;
+  while (t < startAt + durationSec) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(i % 2 === 0 ? freqA : freqB, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+    gain.gain.setValueAtTime(0.25, Math.max(t + 0.02, t + pulse - 0.04));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + pulse);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t);
+    osc.stop(t + pulse + 0.02);
+    t += pulse;
+    i++;
+  }
+}
+
+function startAlarmLoop() {
+  stopAlarmLoop();
+  const ctx = getAlarmCtx();
+  if (!ctx) return;
+  alarmSound.active = true;
+  // Отдельный master-gain на каждый запуск: остановка плавно глушит только его.
+  alarmSound.master = ctx.createGain();
+  alarmSound.master.gain.value = 1;
+  alarmSound.master.connect(ctx.destination);
+  const cycle = () => {
+    if (!alarmSound.active) return;
+    scheduleAlarmBurst(ctx, alarmSound.master, ALARM_BURST_SEC);
+    alarmSound.loopTimer = setTimeout(cycle, (ALARM_BURST_SEC + ALARM_PAUSE_SEC) * 1000);
+  };
+  cycle();
+}
+
+function stopAlarmLoop() {
+  alarmSound.active = false;
+  if (alarmSound.loopTimer) { clearTimeout(alarmSound.loopTimer); alarmSound.loopTimer = null; }
+  const m = alarmSound.master;
+  if (m && alarmSound.ctx) {
+    try {
+      const now = alarmSound.ctx.currentTime;
+      m.gain.cancelScheduledValues(now);
+      m.gain.setValueAtTime(m.gain.value, now);
+      m.gain.linearRampToValueAtTime(0, now + 0.08);
+      setTimeout(() => { try { m.disconnect(); } catch (_) {} }, 150);
+    } catch (_) {}
+  }
+  alarmSound.master = null;
+}
+
+function showAlarmBanner(text) {
+  if (!els.alarmBanner) return;
+  els.alarmBannerText.textContent = text;
+  els.alarmBanner.hidden = false;
+}
+
+function hideAlarmBanner() {
+  if (!els.alarmBanner) return;
+  els.alarmBanner.hidden = true;
+}
+
+// Браузеры требуют жест пользователя для звука — разблокируем при первом клике.
+(function unlockAlarmAudio() {
+  const unlock = () => {
+    getAlarmCtx();
+    document.removeEventListener("click", unlock);
+    document.removeEventListener("keydown", unlock);
+  };
+  document.addEventListener("click", unlock);
+  document.addEventListener("keydown", unlock);
+})();
+
+if (els.alarmStopBtn) {
+  els.alarmStopBtn.addEventListener("click", () => {
+    stopAlarmLoop();
+    hideAlarmBanner();
+  });
 }
 
 function renderVoiceProviders(vs) {
@@ -983,9 +1093,23 @@ function defaultReminderWhen() {
 }
 
 function syncReminderKind() {
-  const isTimer = els.reminderKind.value === "timer";
+  const kind = els.reminderKind.value || "reminder";
+  const isTimer = kind === "timer";
   $("#reminderWhenRow").hidden = isTimer;
   $("#reminderMinutesRow").hidden = !isTimer;
+  // For alarms and timers the text field is an optional label, not the
+  // substance of the entry — make that obvious instead of demanding text.
+  const label = document.getElementById("reminderTextLabel");
+  if (label) {
+    label.textContent = kind === "reminder" ? "Что напомнить"
+      : kind === "alarm" ? "Название будильника (необязательно)"
+      : "Название таймера (необязательно)";
+  }
+  if (els.reminderText) {
+    els.reminderText.placeholder = kind === "reminder" ? "Позвонить маме"
+      : kind === "alarm" ? "Например: Подъём"
+      : "Например: Заварить чай";
+  }
 }
 
 function renderReminderList(container, items, fired) {
@@ -1323,6 +1447,9 @@ els.nav.addEventListener("click", (e) => {
     showView(btn.dataset.view, btn.textContent.trim());
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b === btn));
     if (btn.dataset.view === "phone") loadPhonePair();
+    if (btn.dataset.view === "hands" && wsOpen()) {
+      ws.send(JSON.stringify({ type: "tools" }));
+    }
   }
 });
 
@@ -1717,6 +1844,7 @@ function handleServerMessage(data) {
       }
       renderProviders(data.providers || []);
       if (data.tasks) renderTaskList(data.tasks);
+      if (data.tools) renderTools(data.tools.tools || []);
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
@@ -1811,9 +1939,9 @@ function handleServerMessage(data) {
       renderReminders(data);
       const fired = (data.reminder && data.reminder.text) || "";
       els.reminderStatus.textContent = fired ? "Сработало: " + fired : "Сработало напоминание";
-      setWidgetState("speaking");
-      speak("Сработало напоминание: " + fired);
-      setTimeout(() => setWidgetState("idle"), 1200);
+      // Чистый звук без голоса: звонит по кругу, пока не нажмут «Выключить».
+      showAlarmBanner(fired || "Напоминание");
+      startAlarmLoop();
       break;
     }
     case "error":
@@ -1864,6 +1992,18 @@ function handleServerMessage(data) {
       break;
     case "task-confirm-answered":
       hideTaskConfirm();
+      break;
+    case "tools":
+      renderTools(data.tools || []);
+      break;
+    case "tool-confirm":
+      showToolConfirm(data);
+      setWidgetState("speaking");
+      speak(data.question || "Умение ждёт вашего разрешения.");
+      setTimeout(() => setWidgetState("idle"), 1200);
+      break;
+    case "tool-confirm-answered":
+      hideToolConfirm();
       break;
     case "providers":
       renderProviders(data.providers || []);
@@ -1947,13 +2087,15 @@ syncReminderKind();
 els.reminderForm.addEventListener("submit", (e) => {
   e.preventDefault();
   els.reminderError.hidden = true;
+  const kind = els.reminderKind.value || "reminder";
   const text = els.reminderText.value.trim();
-  if (!text) {
+  // The text is the substance of a reminder; for an alarm or a timer it is an
+  // optional label, so we don't block submission when it is empty.
+  if (kind === "reminder" && !text) {
     els.reminderError.textContent = "Напишите, что напомнить.";
     els.reminderError.hidden = false;
     return;
   }
-  const kind = els.reminderKind.value || "reminder";
   let fireAt = 0;
   if (kind === "timer") {
     const minutes = parseFloat(els.reminderMinutes.value);
@@ -2205,6 +2347,113 @@ function switchTaskTab(tabName) {
   document.querySelectorAll(".task-tab-panel").forEach((panel) => {
     panel.classList.toggle("is-active", panel.id === "task" + tabName.charAt(0).toUpperCase() + tabName.slice(1) + "Panel");
   });
+}
+
+// --- «Руки» (tool-calling): экран умений и подтверждения -------------------
+let currentToolConfirmId = "";
+
+function sendToolConfig(toolId, enabled, ask) {
+  if (!wsOpen()) return;
+  ws.send(JSON.stringify({ type: "tools-config", id: toolId,
+                           enabled: !!enabled, ask: !!ask }));
+}
+
+function renderTools(tools) {
+  if (!els.toolsList) return;
+  els.toolsList.innerHTML = "";
+  const list = tools || [];
+  let enabledCount = 0;
+  list.forEach((t) => {
+    if (t.enabled) enabledCount += 1;
+    const row = document.createElement("div");
+    row.className = "tool-row" + (t.enabled ? "" : " is-off");
+    row.dataset.tool = t.id;
+
+    const main = document.createElement("div");
+    main.className = "tool-main";
+    const head = document.createElement("div");
+    head.className = "tool-head";
+    const title = document.createElement("span");
+    title.className = "tool-title";
+    title.textContent = t.title || t.id;
+    head.appendChild(title);
+    if (t.dangerous) {
+      const badge = document.createElement("span");
+      badge.className = "badge tool-danger-badge";
+      badge.textContent = "опасное";
+      head.appendChild(badge);
+    }
+    const desc = document.createElement("p");
+    desc.className = "tool-desc muted";
+    desc.textContent = t.description || "";
+    main.appendChild(head);
+    main.appendChild(desc);
+    row.appendChild(main);
+
+    const controls = document.createElement("div");
+    controls.className = "tool-controls";
+
+    const toggleLabel = document.createElement("label");
+    toggleLabel.className = "tool-toggle-label";
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = !!t.enabled;
+    toggle.addEventListener("change", () => sendToolConfig(t.id, toggle.checked, askEl.checked));
+    toggleLabel.appendChild(toggle);
+    toggleLabel.appendChild(document.createTextNode(" включено"));
+
+    const askLabel = document.createElement("label");
+    askLabel.className = "tool-ask-label";
+    const askEl = document.createElement("input");
+    askEl.type = "checkbox";
+    askEl.checked = !!t.ask;
+    askEl.disabled = !toggle.checked;
+    askEl.addEventListener("change", () => sendToolConfig(t.id, toggle.checked, askEl.checked));
+    askLabel.appendChild(askEl);
+    askLabel.appendChild(document.createTextNode(" спрашивать разрешение"));
+    toggle.addEventListener("change", () => { askEl.disabled = !toggle.checked; });
+
+    controls.appendChild(toggleLabel);
+    controls.appendChild(askLabel);
+    row.appendChild(controls);
+
+    if (t.requirement) {
+      const req = document.createElement("div");
+      req.className = "tool-requirement";
+      req.textContent = t.requirement;
+      row.appendChild(req);
+    }
+    els.toolsList.appendChild(row);
+  });
+  if (els.toolsCount) {
+    els.toolsCount.textContent = list.length ? `включено: ${enabledCount} из ${list.length}` : "";
+  }
+}
+
+function showToolConfirm(data) {
+  if (!els.toolConfirmCard) return;
+  currentToolConfirmId = data.id || "";
+  els.toolConfirmText.textContent = data.question || "Разрешить выполнение умения?";
+  els.toolConfirmCard.hidden = false;
+}
+
+function hideToolConfirm() {
+  currentToolConfirmId = "";
+  if (els.toolConfirmCard) els.toolConfirmCard.hidden = true;
+}
+
+function answerToolConfirm(approved) {
+  if (!currentToolConfirmId || !wsOpen()) { hideToolConfirm(); return; }
+  ws.send(JSON.stringify({ type: "tool-confirm-answer", id: currentToolConfirmId,
+                           approved: !!approved }));
+  hideToolConfirm();
+}
+
+if (els.toolConfirmYes) {
+  els.toolConfirmYes.addEventListener("click", () => answerToolConfirm(true));
+}
+if (els.toolConfirmNo) {
+  els.toolConfirmNo.addEventListener("click", () => answerToolConfirm(false));
 }
 
 function connect() {

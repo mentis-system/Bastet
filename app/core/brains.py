@@ -101,6 +101,32 @@ class BrainReply:
     provider: str
     model: str | None = None
     error: str | None = None
+    # «Руки» (tool-calling): если модель вызвала умение — список вызовов
+    # в OpenAI-совместимом виде: [{"id":…, "name":…, "arguments": {…}}, …].
+    tool_calls: list = field(default_factory=list)
+
+
+def _normalize_tool_calls(raw: list) -> list[dict]:
+    """OpenAI tool_calls → [{id, name, arguments(dict)}]; JSON-строки парсим."""
+    out = []
+    for i, call in enumerate(raw or []):
+        if not isinstance(call, dict):
+            continue
+        fn = call.get("function") or {}
+        name = fn.get("name") or call.get("name") or ""
+        if not name:
+            continue
+        args = fn.get("arguments") if "arguments" in fn else call.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args or "{}")
+            except ValueError:
+                args = {}
+        if not isinstance(args, dict):
+            args = {}
+        out.append({"id": str(call.get("id") or f"call_{i}"),
+                    "name": str(name), "arguments": args})
+    return out
 
 
 @dataclass
@@ -124,12 +150,19 @@ class BrainProvider:
     def status(self) -> ProviderStatus:
         raise NotImplementedError
 
-    def reply(self, prompt: str, history: list[dict]) -> BrainReply:
+    def reply(self, prompt: str, history: list[dict],
+              tools: list[dict] | None = None) -> BrainReply:
         raise NotImplementedError
 
 
 class EchoBrain(BrainProvider):
-    """Fake brain for the slice: template replies (own words)."""
+    """Fake brain for the slice: template replies (own words).
+
+    «Руки» релиза 1: у демо-мозга нет настоящей модели, поэтому tool_calls
+    он собирает детерминированным разбором фраз (только для включённых
+    умений — список приходит в tools). Так демо-сценарий «записать расход»
+    работает и без ключа.
+    """
 
     id = "echo"
     kind = "local"
@@ -138,8 +171,77 @@ class EchoBrain(BrainProvider):
         return ProviderStatus(id=self.id, kind=self.kind, state="connected",
                               detail="Демо-мозг вертикального среза (не настоящий ИИ)")
 
-    def reply(self, prompt: str, history: list[dict]) -> BrainReply:
+    @staticmethod
+    def _enabled_names(tools: list[dict] | None) -> set[str]:
+        names = set()
+        for t in tools or []:
+            fn = t.get("function") or {}
+            if fn.get("name"):
+                names.add(fn["name"])
+        return names
+
+    def _keyword_tool_calls(self, text: str,
+                            tools: list[dict] | None) -> list[dict]:
+        """Детерминированный fallback «Рук» для демо-режима без ключа."""
+        import re as _re
+        allowed = self._enabled_names(tools)
+        if not allowed:
+            return []
+        low = text.lower()
+
+        def call(name: str, args: dict) -> dict:
+            return {"id": f"echo_{name}", "name": name, "arguments": args}
+
+        if "calc" in allowed:
+            m = _re.search(r"(?:посчитай|вычисли|сколько будет)\s*[:\-]?\s*(.+)", low)
+            if m and _re.search(r"\d", m.group(1)):
+                return [call("calc", {"expression": m.group(1).strip(" ?.!")})]
+        if "weather" in allowed and "погода" in low:
+            m = _re.search(r"погода\s+в\s+([а-яёa-z\-\s]{2,40})", low)
+            if m:
+                return [call("weather", {"city": m.group(1).strip()})]
+        if "web_search" in allowed:
+            m = _re.search(r"(?:найди в интернете|поищи в интернете|погугли)\s*[:\-]?\s*(.+)", low)
+            if m:
+                return [call("web_search", {"query": m.group(1).strip(" ?.!")})]
+        if "money_add" in allowed:
+            amount_m = _re.search(r"(\d+(?:[.,]\d+)?)", text)
+            if amount_m:
+                currency = "USD"
+                for word, code in (("доллар", "USD"), ("евро", "EUR"),
+                                   ("рубл", "RUB"), ("гривен|гривн", "UAH"),
+                                   ("злот", "PLN"), ("тенге", "KZT"),
+                                   ("лир", "TRY"), ("фунт", "GBP"),
+                                   ("франк", "CHF"), ("крон", "SEK")):
+                    if _re.search(word, low):
+                        currency = code
+                        break
+                if _re.search(r"расход|потратил|купил|заплатил|оплатил", low):
+                    kind = "expense"
+                elif _re.search(r"доход|получил|поступил|зарплат", low):
+                    kind = "income"
+                else:
+                    kind = None
+                if kind:
+                    return [call("money_add", {
+                        "kind": kind, "amount": float(amount_m.group(1).replace(",", ".")),
+                        "currency": currency, "note": text.strip()[:120]})]
+        if "note_save" in allowed and _re.search(r"запиши в заметку|сохрани заметку", low):
+            body = _re.sub(r"^.*(запиши в заметку|сохрани заметку)\s*[:\-]?", "", low)
+            if body.strip():
+                return [call("note_save", {"text": text.strip()})]
+        if "calendar_list" in allowed and _re.search(
+                r"что у меня (завтра|сегодня|на неделе|в календаре)|какие (события|встречи)", low):
+            return [call("calendar_list", {})]
+        return []
+
+    def reply(self, prompt: str, history: list[dict],
+              tools: list[dict] | None = None) -> BrainReply:
         text = prompt.strip()
+        calls = self._keyword_tool_calls(text, tools)
+        if calls:
+            return BrainReply(text="", provider=self.id, model="echo-1",
+                              tool_calls=calls)
         if not text:
             answer = "Я вас слушаю. Скажите или напишите, что нужно сделать."
         elif text.lower().startswith("привет"):
@@ -169,7 +271,8 @@ class SubscriptionBrain(BrainProvider):
         return ProviderStatus(id=self.id, kind=self.kind, state="found",
                               detail="Сервис подписки задан; проверка — на этапе backend")
 
-    def reply(self, prompt: str, history: list[dict]) -> BrainReply:
+    def reply(self, prompt: str, history: list[dict],
+              tools: list[dict] | None = None) -> BrainReply:
         return BrainReply(text="", provider=self.id,
                           error="Подписка ещё не подключена: вендорский сервис появится на этапе replica-backend. Выберите демо-мозг или локальный ИИ.")
 
@@ -243,7 +346,8 @@ class ByokBrain(BrainProvider):
         base.models = [self.model]
         return base
 
-    def reply(self, prompt: str, history: list[dict]) -> BrainReply:
+    def reply(self, prompt: str, history: list[dict],
+              tools: list[dict] | None = None) -> BrainReply:
         preset = BYOK_PRESETS.get(self.preset, {})
         if not self.base_url:
             return BrainReply(text="", provider=self.id,
@@ -254,18 +358,26 @@ class ByokBrain(BrainProvider):
         if not self.model:
             return BrainReply(text="", provider=self.id,
                               error="Модель не выбрана: нажмите «Проверить ключ» и выберите модель.")
-        payload = json.dumps({
+        body = {
             "model": self.model,
             "messages": history + [{"role": "user", "content": prompt}],
-        }).encode("utf-8")
+        }
+        # «Руки»: умеющие tool_calls операторы получают определения умений.
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             self.base_url + "/chat/completions", data=payload, method="POST",
             headers=self._headers())
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - customer-chosen URL
                 data = json.loads(resp.read().decode("utf-8"))
-            text = data["choices"][0]["message"]["content"]
-            return BrainReply(text=text, provider=self.id, model=self.model)
+            message = data["choices"][0]["message"]
+            text = message.get("content") or ""
+            calls = _normalize_tool_calls(message.get("tool_calls") or [])
+            return BrainReply(text=text, provider=self.id, model=self.model,
+                              tool_calls=calls)
         except urllib.error.HTTPError as exc:
             return BrainReply(text="", provider=self.id,
                               error=f"Облако по своему ключу не ответило (HTTP {exc.code})")
@@ -313,24 +425,36 @@ class LocalBrain(BrainProvider):
         return ProviderStatus(id=self.id, kind=self.kind, state="error",
                               detail=f"Не отвечает: {self.base_url}. Поставьте рантайм сами или выберите подписку.")
 
-    def reply(self, prompt: str, history: list[dict]) -> BrainReply:
+    def reply(self, prompt: str, history: list[dict],
+              tools: list[dict] | None = None) -> BrainReply:
         st = self.status()
         if st.state != "connected" or not st.models:
             return BrainReply(text="", provider=self.id, error=st.detail)
-        payload = json.dumps({
+        body = {
             "model": st.models[0],
             "messages": history + [{"role": "user", "content": prompt}],
             "stream": False,
-        }).encode("utf-8")
+        }
+        # «Руки»: Ollama и OpenAI-совместимые рантаймы принимают OpenAI-tools.
+        if tools:
+            body["tools"] = tools
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         for path in ("/api/chat", "/v1/chat/completions"):
             try:
                 req = urllib.request.Request(self.base_url + path, data=payload, method="POST",
                                              headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
                     data = json.loads(resp.read().decode("utf-8"))
-                text = (data.get("message") or {}).get("content") or \
-                       data["choices"][0]["message"]["content"]
-                return BrainReply(text=text, provider=self.id, model=st.models[0])
+                if "message" in data:  # Ollama /api/chat
+                    message = data.get("message") or {}
+                    text = message.get("content") or ""
+                    calls = _normalize_tool_calls(message.get("tool_calls") or [])
+                else:                  # OpenAI-совместимый /v1/chat/completions
+                    message = data["choices"][0]["message"]
+                    text = message.get("content") or ""
+                    calls = _normalize_tool_calls(message.get("tool_calls") or [])
+                return BrainReply(text=text, provider=self.id, model=st.models[0],
+                                  tool_calls=calls)
             except (urllib.error.URLError, KeyError, IndexError, ValueError):
                 continue
         return BrainReply(text="", provider=self.id,

@@ -27,8 +27,7 @@
       <span class="nav-group-title">Планировщик</span>
       <button type="button" class="nav-item" data-view="planner">Календарь</button>
       <button type="button" class="nav-item" data-view="tasks">Задачи</button>
-      <button type="button" class="nav-item" data-view="reminders">Напоминания</button>
-      <button type="button" class="nav-item" data-view="reminders">Будильник</button>
+      <button type="button" class="nav-item" data-view="reminders">Напоминания и будильники</button>
 
       <span class="nav-group-title">Финансы</span>
       <button type="button" class="nav-item" data-view="finance-personal">Личные</button>
@@ -57,7 +56,7 @@
       <span class="nav-group-title">Инструменты</span>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Совет ИИ">Совет ИИ</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Плагины">Плагины</button>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Руки">Руки</button>
+      <button type="button" class="nav-item" data-view="hands">Руки</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Устройства">Устройства</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Серверы">Серверы</button>
       <button type="button" class="nav-item" data-view="phone">Подключение</button>
@@ -119,6 +118,15 @@
             <button type="submit" class="btn btn-primary" id="sendBtn">Отправить</button>
           </form>
           <p class="mic-status muted" id="micStatus" role="status" hidden></p>
+          <!-- «Руки»: умение ждёт разрешения владельца перед действием -->
+          <div class="card task-confirm-card" id="toolConfirmCard" hidden>
+            <h3 class="card-title">Разрешение на умение</h3>
+            <p id="toolConfirmText"></p>
+            <div class="actions">
+              <button type="button" class="btn btn-primary" id="toolConfirmYes">Разрешить</button>
+              <button type="button" class="btn btn-ghost" id="toolConfirmNo">Отклонить</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -412,7 +420,7 @@
               <option value="alarm">Будильник</option>
               <option value="timer">Таймер</option>
             </select>
-            <label for="reminderText">Что напомнить</label>
+            <label for="reminderText" id="reminderTextLabel">Что напомнить</label>
             <input id="reminderText" type="text" maxlength="500"
                    placeholder="Позвонить маме" autocomplete="off">
             <div id="reminderWhenRow">
@@ -817,6 +825,27 @@
       </div>
     </section>
 
+    <!-- «Руки» (tool-calling): какие умения доступны модели и где спрашивать -->
+    <section class="view" id="view-hands" aria-label="Руки">
+      <header class="view-header">
+        <h2 class="view-title">Руки</h2>
+        <div class="view-title-icons" aria-hidden="true">
+          <span class="icon-help" title="Справка">?</span>
+        </div>
+      </header>
+      <p class="view-lead">Что ассистент умеет делать сам. Модель решает, когда вызвать умение, —
+      вы решаете, какие умения ему доступны и где он должен сначала спросить разрешения.
+      Записи умений сразу видны на своих экранах: деньги — в «Личные», напоминания —
+      в «Напоминания», задачи — в «Задачи», заметки — в «Память и душа».</p>
+      <div class="card">
+        <div class="planner-head">
+          <h3 class="card-title">Умения</h3>
+          <span class="badge" id="toolsCount"></span>
+        </div>
+        <div id="toolsList" class="tools-list"><p class="muted">Загрузка умений…</p></div>
+      </div>
+    </section>
+
     <!-- Stub view for not-yet-built screens (shell routing, build Step 1) -->
     <section class="view" id="view-stub" aria-label="Раздел в разработке">
       <div class="card empty-card">
@@ -831,6 +860,13 @@
 <button type="button" class="fab" id="fab" aria-label="Открыть диалог с помощником">
   <span class="fab-orb" aria-hidden="true"></span>
 </button>
+
+<!-- S09 alarm banner: rings until the owner presses «Выключить» -->
+<div id="alarmBanner" class="alarm-banner" hidden role="alertdialog" aria-live="assertive">
+  <span class="alarm-banner-icon" aria-hidden="true">⏰</span>
+  <span class="alarm-banner-text" id="alarmBannerText">Будильник</span>
+  <button type="button" class="btn btn-primary alarm-stop-btn" id="alarmStopBtn">Выключить</button>
+</div>
 
 <script src="app.js"></script>
 </body>

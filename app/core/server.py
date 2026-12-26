@@ -34,6 +34,7 @@ from core.state import State
 from core.tasks import CONFIRM_TIMEOUT_SECONDS, TaskRunner
 from core.voice import build_voice_providers
 from core import lan
+from core import tools as tools_mod
 
 import os
 
@@ -89,6 +90,155 @@ REMINDER_TICK_SECONDS = 1.0
 PROVIDER_STATUS_TTL = 30.0
 
 
+# --- «Руки»: модульные хелперы умений (calc / погода / поиск) --------------
+
+import ast
+import operator as _op
+import urllib.parse as _urlparse
+import urllib.request as _urlreq
+
+
+_ALLOWED_CALC_BINOPS = {
+    ast.Add: _op.add, ast.Sub: _op.sub, ast.Mult: _op.mul,
+    ast.Div: _op.truediv, ast.FloorDiv: _op.floordiv, ast.Mod: _op.mod,
+    ast.Pow: _op.pow,
+}
+
+
+def _safe_calc(expression: str) -> tuple[float | None, str]:
+    """Безопасный калькулятор: только числа, + - * / // % ** и скобки.
+
+    Никаких имён, функций, вызовов — выражение разбирается деревом ast
+    и вычисляется вручную, поэтому произвольный код не выполнится.
+    """
+    expr = (expression or "").strip()
+    if not expr:
+        return None, "пустое выражение"
+    if len(expr) > 200:
+        return None, "выражение слишком длинное"
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        return None, f"синтаксис ({exc.msg})"
+
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_CALC_BINOPS:
+            left, right = ev(node.left), ev(node.right)
+            if isinstance(node.op, ast.Pow) and (
+                    abs(right) > 64 or abs(left) > 1e6):
+                raise ValueError("степень слишком велика")
+            return _ALLOWED_CALC_BINOPS[type(node.op)](left, right)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = ev(node.operand)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        raise ValueError("допустимы только числа и + - * / // % **")
+
+    try:
+        value = ev(tree)
+    except ZeroDivisionError:
+        return None, "деление на ноль"
+    except (ValueError, OverflowError, RecursionError) as exc:
+        return None, str(exc)
+    if isinstance(value, float) and abs(value) >= 1e15:
+        return None, "число слишком большое"
+    if isinstance(value, float) and value == int(value):
+        value = int(value)
+    return value, ""
+
+
+def _weather_now(city: str) -> dict:
+    """Погода сейчас через wttr.in (бесплатно, без ключа). Сеть — в потоке."""
+    city = (city or "").strip()
+    if not city:
+        return {"ok": False, "summary": "Город не назван — спросите владельца"}
+    url = "https://wttr.in/" + _urlparse.quote(city) + "?format=j1"
+    req = _urlreq.Request(url, headers={"User-Agent": "Bastet/1.0"})
+    try:
+        with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 — честный ответ об ошибке сети
+        return {"ok": False, "summary": f"Погода не отвечает: {exc}"}
+    try:
+        cur = data["current_condition"][0]
+        temp = cur.get("temp_C", "?")
+        feels = cur.get("FeelsLikeC", "?")
+        humidity = cur.get("humidity", "?")
+        wind = cur.get("windspeedKmph", "?")
+        desc_rows = cur.get("lang_ru") or cur.get("weatherDesc") or []
+        desc = (desc_rows[0].get("value") if desc_rows else "") or ""
+    except (KeyError, IndexError, TypeError):
+        return {"ok": False, "summary": "Не понял ответ погоды"}
+    return {"ok": True,
+            "summary": (f"Погода в городе {city}: {temp}°C"
+                        + (f" (ощущается как {feels}°C)" if feels != "?" else "")
+                        + (f", {desc}" if desc else "")
+                        + f". Влажность {humidity}%, ветер {wind} км/ч.")}
+
+
+def _web_search(state: State, query: str) -> dict:
+    """Поиск: свой SearXNG (настройка searxng_url) или DuckDuckGo HTML."""
+    query = (query or "").strip()
+    if not query:
+        return {"ok": False, "summary": "Пустой запрос"}
+    searxng = state.get_setting("searxng_url", "").strip().rstrip("/")
+    if searxng:
+        url = searxng + "/search?" + _urlparse.urlencode(
+            {"q": query, "format": "json"})
+        req = _urlreq.Request(url, headers={"User-Agent": "Bastet/1.0"})
+        try:
+            with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
+                data = json.loads(resp.read().decode("utf-8"))
+            items = data.get("results") or []
+            lines = [f"- {r.get('title', '?')}: {r.get('url', '')}"
+                     for r in items[:6]]
+            if not lines:
+                return {"ok": True, "summary": "Ничего не найдено"}
+            return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(lines)}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "summary": f"SearXNG не ответил: {exc}"}
+    # DuckDuckGo HTML — запасной вариант без ключа и настройки.
+    url = "https://html.duckduckgo.com/html/?" + _urlparse.urlencode({"q": query})
+    req = _urlreq.Request(url, headers={
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36")})
+    try:
+        with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
+            html = resp.read().decode("utf-8", errors="replace")
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "summary": f"Поиск не ответил: {exc}"}
+    import html as _html
+    results = []
+    for m in re.finditer(
+            r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html):
+        href = _html.unescape(m.group(1))
+        title = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+        # Ссылки DDG — редиректы //duckduckgo.com/l/?uddg=<url>
+        if "uddg=" in href:
+            parsed = _urlparse.urlparse(
+                "https:" + href if href.startswith("//") else href)
+            href = (_urlparse.parse_qs(parsed.query).get("uddg") or [href])[0]
+        if title and href:
+            results.append(f"- {title}: {href}")
+        if len(results) >= 6:
+            break
+    if not results:
+        return {"ok": True, "summary": "Ничего не найдено"}
+    return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(results)}
+
+
+def _tool_answer_from_summaries(results: list[str]) -> str:
+    """Готовый ответ для демо-мозга: человеческая сводка по результатам."""
+    if not results:
+        return "Ничего не удалось выполнить."
+    lines = [r.split(" — ", 1)[-1].strip() or r for r in results]
+    lines = [ln for ln in lines if ln]
+    return " ".join(lines)[:600] or "Готово."
+
+
 class Core:
     def __init__(self) -> None:
         self.state = State(STATE_DIR)
@@ -104,6 +254,8 @@ class Core:
         self.task_workspace = STATE_DIR / "tasks"
         self.task_runs: dict[str, asyncio.Task] = {}
         self.task_confirmations: dict[str, asyncio.Future] = {}
+        # «Руки» (релиз 1, #14): подтверждения умений ждут ответа владельца.
+        self.tool_confirmations: dict[str, asyncio.Future] = {}
         # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
         # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
         self._provider_probes: list[tuple[str, object]] = []
@@ -534,14 +686,20 @@ class Core:
 
     def add_reminder_request(self, data: dict, default_source: str = "manual") -> dict:
         text = str(data.get("text", "")).strip()
-        if not text:
-            return {"ok": False, "error": "Пустое напоминание — напишите, что напомнить"}
-        if len(text) > REMINDER_TEXT_MAX:
-            return {"ok": False,
-                    "error": f"Текст длиннее {REMINDER_TEXT_MAX} символов"}
         kind = str(data.get("kind") or "reminder").strip().lower()
         if kind not in REMINDER_KINDS:
             kind = "reminder"
+        # The text is the substance of a reminder; for an alarm or a timer it
+        # is an optional label, so an empty text gets a sensible default
+        # instead of being rejected.
+        if not text:
+            if kind == "reminder":
+                return {"ok": False,
+                        "error": "Пустое напоминание — напишите, что напомнить"}
+            text = {"alarm": "Будильник", "timer": "Таймер"}.get(kind, "Напоминание")
+        if len(text) > REMINDER_TEXT_MAX:
+            return {"ok": False,
+                    "error": f"Текст длиннее {REMINDER_TEXT_MAX} символов"}
         repeat = str(data.get("repeat") or "none").strip().lower()
         if repeat not in REMINDER_REPEATS:
             repeat = "none"
@@ -847,6 +1005,7 @@ class Core:
             conn.execute("DELETE FROM events")
             conn.execute("DELETE FROM money_records")
             conn.execute("DELETE FROM tasks")
+            conn.execute("DELETE FROM client_notes")
             conn.execute(
                 "DELETE FROM settings WHERE key IN (?, ?)",
                 (SOUL_SETTING, CONSTITUTION_SETTING),
@@ -930,6 +1089,297 @@ class Core:
                     for c in chain)
                 blocks.append("Как менялось: " + steps)
         return "\n".join(blocks)
+
+    # --- «Руки» (tool-calling, релиз 1) --------------------------------------
+    # Модель решает, когда вызвать умение; владелец решает, какие умения
+    # доступны и где спрашивать разрешение (release-scope #14). Исполнение
+    # пишет в те же таблицы state, что и экраны, — записи сразу видны.
+    TOOL_CONFIRM_TIMEOUT_SECONDS = 180.0
+    MAX_TOOL_CALLS_PER_TURN = 3
+
+    # Русские слова категории → коды money_records (иначе — «other»).
+    CATEGORY_RU_MAP = (
+        (("продукт", "еда", "кафе", "ресторан", "обед", "ужин", "завтрак"), "food"),
+        (("транспорт", "такси", "бензин", "заправк", "автобус", "метро", "поезд",
+          "билет"), "transport"),
+        (("жиль", "аренд", "кварти", "коммунал", "ремонт"), "housing"),
+        (("здоров", "лекарств", "аптек", "врач", "клиник", "больниц"), "health"),
+        (("развлеч", "кино", "театр", "концерт", "подписк"), "entertainment"),
+        (("покупк", "шопинг", "одежд", "обув", "техник"), "shopping"),
+    )
+
+    def _tools_cfg(self) -> dict:
+        return self.state.get_json_setting("tools_config", {})
+
+    def tools_snapshot(self) -> dict:
+        return {"tools": tools_mod.snapshot(self._tools_cfg())}
+
+    def set_tool_config(self, tool_id: str, enabled: bool, ask: bool) -> dict:
+        """Обновить вкл/выкл и «спрашивать разрешение» одного умения."""
+        if tool_id not in tools_mod.TOOLS:
+            return {"ok": False, "error": f"Неизвестное умение: {tool_id}"}
+        cfg = self._tools_cfg()
+        entry = cfg.get(tool_id) or {}
+        entry["enabled"] = bool(enabled)
+        entry["ask"] = bool(ask)
+        cfg[tool_id] = entry
+        self.state.set_json_setting("tools_config", cfg)
+        return {"ok": True, **self.tools_snapshot()}
+
+    def answer_tool_confirmation(self, call_id: str, approved: bool) -> bool:
+        """Ответ владельца на подтверждение умения (паттерн _task_confirm)."""
+        future = self.tool_confirmations.get(call_id)
+        if future is None or future.done():
+            return False
+        future.set_result(bool(approved))
+        return True
+
+    @staticmethod
+    def _map_money_category(raw: str) -> str:
+        low = (raw or "").strip().lower()
+        if low in Core.MONEY_CATEGORIES:
+            return low
+        for words, code in Core.CATEGORY_RU_MAP:
+            if any(w in low for w in words):
+                return code
+        return "other"
+
+    @classmethod
+    def _tool_parse_when(cls, value) -> float | None:
+        """when умений: timestamp (сек), ISO-дата или ЧЧ:ММ → epoch (local)."""
+        if isinstance(value, (int, float)) and float(value) > 0:
+            return float(value)
+        s = str(value or "").strip()
+        if not s:
+            return None
+        if s.replace(".", "", 1).isdigit():
+            num = float(s)
+            return num if num > 0 else None
+        try:
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+        m = re.fullmatch(r"(\d{1,2})[:.](\d{2})", s)
+        if m:
+            hour, minute = int(m.group(1)), int(m.group(2))
+            if 0 <= hour < 24 and 0 <= minute < 60:
+                return cls._next_clock(hour, minute, time.time())
+        return None
+
+    async def _tool_confirm_async(self, call: dict) -> bool:
+        """Карточка подтверждения в UI + ожидание «да/нет» от владельца."""
+        spec = tools_mod.TOOLS.get(call["name"])
+        title = spec.title if spec else call["name"]
+        cid = call.get("id") or f"tc{int(time.time() * 1000)}"
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        self.tool_confirmations[cid] = future
+        await self.broadcast({"type": "tool-confirm", "id": cid,
+                              "tool": call["name"], "title": title,
+                              "question": self._tool_question(call)})
+        try:
+            return await asyncio.wait_for(
+                future, timeout=self.TOOL_CONFIRM_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            self.tool_confirmations.pop(cid, None)
+
+    @staticmethod
+    def _tool_question(call: dict) -> str:
+        """Человеческий вопрос: что именно собирается сделать Бастет."""
+        name = call.get("name", "")
+        args = call.get("arguments") or {}
+        if name == "money_add":
+            kind = {"expense": "расход", "income": "доход",
+                    "plan": "план"}.get(args.get("kind"), str(args.get("kind", "")))
+            note = f" («{args.get('note')}»)" if args.get("note") else ""
+            return (f"Записать {kind} {args.get('amount', '?')} "
+                    f"{args.get('currency') or 'USD'}{note}?")
+        if name == "reminder_set":
+            return f"Поставить напоминание «{args.get('text', '')}»?"
+        if name == "task_add":
+            return f"Поставить задачу «{args.get('goal', '')}» в очередь?"
+        if name == "note_save":
+            return f"Запомнить в память: «{str(args.get('text', ''))[:120]}»?"
+        if name == "client_note":
+            return (f"Записать в «Клиенты»: {args.get('who', '')} — "
+                    f"{str(args.get('text', ''))[:120]}?")
+        if name == "calendar_list":
+            return "Показать календарь?"
+        if name == "calc":
+            return f"Посчитать: {args.get('expression', '')}?"
+        if name == "weather":
+            return f"Посмотреть погоду: {args.get('city', '')}?"
+        if name == "web_search":
+            return f"Поискать в интернете: {args.get('query', '')}?"
+        spec = tools_mod.TOOLS.get(name)
+        return f"Разрешить умение «{spec.title if spec else name}»?"
+
+    def _execute_tool(self, name: str, args: dict,
+                      source: str = "chat") -> dict:
+        """Выполняет умение и возвращает {ok, summary} — текст для модели.
+
+        Пишет в те же таблицы state, что и экраны; вызывается вне event loop.
+        """
+        args = args if isinstance(args, dict) else {}
+        try:
+            if name == "money_add":
+                data = {"kind": args.get("kind"), "amount": args.get("amount"),
+                        "currency": args.get("currency") or "USD",
+                        # Категория: явная, иначе — угадываем по тексту записи.
+                        "category": self._map_money_category(
+                            str(args.get("category") or args.get("note") or "")),
+                        "note": args.get("note"),
+                        "occurred_on": args.get("date")}
+                res = self.add_money_request(data)
+                if not res.get("ok"):
+                    return {"ok": False,
+                            "summary": res.get("error", "Ошибка записи денег")}
+                rec = res["record"]
+                amount = rec["amount_minor"] / 100
+                kind = {"expense": "расход", "income": "доход",
+                        "plan": "план"}.get(rec["kind"], rec["kind"])
+                return {"ok": True,
+                        "summary": (f"Записано: {kind} {amount:g} "
+                                    f"{rec['currency']} ({rec['category']}). "
+                                    "Запись в учёте.")}
+            if name == "reminder_set":
+                fire_at = self._tool_parse_when(args.get("when"))
+                if fire_at is None:
+                    return {"ok": False,
+                            "summary": "Не удалось понять время напоминания"}
+                res = self.add_reminder_request(
+                    {"text": args.get("text"), "kind": args.get("kind"),
+                     "repeat": args.get("repeat"), "fire_at": fire_at,
+                     "source": source}, default_source=source)
+                if not res.get("ok"):
+                    return {"ok": False,
+                            "summary": res.get("error", "Ошибка напоминания")}
+                when = datetime.fromtimestamp(fire_at).strftime("%d.%m.%Y %H:%M")
+                return {"ok": True,
+                        "summary": f"Напоминание «{args.get('text')}» — на {when}."}
+            if name == "task_add":
+                res = self.add_task_request({"goal": args.get("goal"),
+                                             "source": source},
+                                            default_source=source)
+                if not res.get("ok"):
+                    return {"ok": False,
+                            "summary": res.get("error", "Ошибка задачи")}
+                return {"ok": True,
+                        "summary": ("Задача добавлена в очередь «Задачи». "
+                                    "Запустить её можно на экране «Задачи» "
+                                    "кнопкой «Начать».")}
+            if name == "calendar_list":
+                today = date.today()
+                d0 = self._parse_day(str(args.get("from") or ""), today)
+                d1 = self._parse_day(str(args.get("to") or ""),
+                                     d0 + timedelta(days=7))
+                start = datetime(d0.year, d0.month, d0.day)
+                end = datetime(d1.year, d1.month, d1.day) + timedelta(days=1)
+                events = self.state.list_events(start.timestamp(), end.timestamp())
+                if not events:
+                    return {"ok": True,
+                            "summary": (f"С {d0.isoformat()} по "
+                                        f"{d1.isoformat()} событий нет.")}
+                lines = []
+                for ev in events[:20]:
+                    when = datetime.fromtimestamp(ev["start_at"]).strftime(
+                        "%d.%m %H:%M")
+                    lines.append(f"- {when}: {ev['title']}")
+                return {"ok": True, "summary": "События:\n" + "\n".join(lines)}
+            if name == "note_save":
+                res = self.add_memory_request(
+                    {"text": args.get("text"), "kind": args.get("kind"),
+                     "source": source}, default_source=source)
+                if not res.get("ok"):
+                    return {"ok": False,
+                            "summary": res.get("error", "Ошибка памяти")}
+                return {"ok": True, "summary": "Записано в память."}
+            if name == "client_note":
+                who = str(args.get("who") or "").strip()
+                text = str(args.get("text") or "").strip()
+                if not who or not text:
+                    return {"ok": False,
+                            "summary": "Для записи в «Клиенты» нужны имя и суть"}
+                note = self.state.add_client_note(
+                    who, text, kind=str(args.get("kind") or "note"),
+                    company=str(args.get("company") or "").strip() or None,
+                    phone=str(args.get("phone") or "").strip() or None,
+                    email=str(args.get("email") or "").strip() or None,
+                    source=source)
+                return {"ok": True,
+                        "summary": (f"Записано в «Клиенты»: {note['client']} — "
+                                    f"{text[:120]}")}
+            if name == "calc":
+                value, error = _safe_calc(str(args.get("expression") or ""))
+                if error:
+                    return {"ok": False, "summary": f"Ошибка в выражении: {error}"}
+                return {"ok": True, "summary": f"Результат: {value}"}
+            if name == "weather":
+                return _weather_now(str(args.get("city") or ""))
+            if name == "web_search":
+                return _web_search(self.state, str(args.get("query") or ""))
+            return {"ok": False, "summary": f"Неизвестное умение: {name}"}
+        except Exception as exc:  # noqa: BLE001 — умение не роняет сервер
+            return {"ok": False, "summary": f"Умение не выполнилось: {exc}"}
+
+    async def _run_tool_calls(self, calls: list[dict],
+                              reply_provider: str) -> tuple[str, str, str | None]:
+        """Подтверждения → исполнение → сводка результатов.
+
+        Возвращает (answer, provider, model): для демо-мозга — готовая
+        русская сводка от сервера; для настоящего мозга — второй ход модели.
+        """
+        cfg = self._tools_cfg()
+        results: list[str] = []
+        for call in (calls or [])[:self.MAX_TOOL_CALLS_PER_TURN]:
+            name = call.get("name", "")
+            spec = tools_mod.TOOLS.get(name)
+            if spec is None:
+                results.append(f"{name} — умение не найдено")
+                continue
+            if not tools_mod.tool_settings(cfg, name)["enabled"]:
+                results.append(f"{name} — умение выключено владельцем")
+                continue
+            approved = True
+            if tools_mod.needs_confirmation(name, cfg):
+                approved = await self._tool_confirm_async(call)
+                await self.broadcast({"type": "tool-confirm-answered",
+                                      "id": call.get("id", ""),
+                                      "approved": approved})
+            if not approved:
+                results.append(f"{spec.title} — владелец отклонил")
+                continue
+            res = await asyncio.to_thread(self._execute_tool, name,
+                                          call.get("arguments") or {})
+            results.append(f"{spec.title} — {res.get('summary', '')}")
+            await self.broadcast({"type": "tool-executed", "tool": name,
+                                  "args": call.get("arguments") or {},
+                                  "ok": bool(res.get("ok")),
+                                  "summary": res.get("summary", "")})
+        # Экраны обновляются сразу: записи уже в state.
+        snap = await asyncio.to_thread(self.planner_snapshot)
+        await self.broadcast({"type": "planner", **snap})
+        await self.broadcast({"type": "reminders",
+                              **await asyncio.to_thread(self._reminder_snapshot)})
+        await self.broadcast({"type": "memory",
+                              **await asyncio.to_thread(self._memory_snapshot)})
+        await self.broadcast({"type": "tasks",
+                              **await asyncio.to_thread(self._task_snapshot)})
+        if reply_provider == "echo":
+            # Демо-мозг не умеет формулировать — сводку говорим сами.
+            return _tool_answer_from_summaries(results), "echo", "echo-1"
+        brain = self.brains.get(self.active_id, self.brains["echo"])
+        follow_prompt = (
+            "Только что выполнил умения по запросу пользователя. Результаты:\n"
+            + "\n".join(results)
+            + "\n\nДай пользователю короткий ответ по-русски о том, что сделано "
+              "(или почему не удалось). Не вызывай умения ещё раз.")
+        reply2 = await asyncio.to_thread(brain.reply, follow_prompt, [], None)
+        if reply2.error or not reply2.text:
+            return _tool_answer_from_summaries(results), reply_provider, None
+        return reply2.text, reply2.provider, reply2.model
 
     async def broadcast(self, payload: dict) -> None:
         if not self.clients:
@@ -1018,9 +1468,26 @@ class Core:
         ctx = self.memory_context_text()
         if ctx:
             history = [{"role": "system", "content": ctx}] + history
-        reply = await asyncio.to_thread(brain.reply, text, history)
+        # «Руки»: включённые умения уходят мозгу как tool-определения.
+        tool_defs = tools_mod.openai_tool_defs(self._tools_cfg())
+        reply = await asyncio.to_thread(brain.reply, text, history, tool_defs)
         if reply.error:
             await self.broadcast({"type": "error", "text": reply.error, "provider": reply.provider})
+            await self.broadcast({"type": "state", "state": "idle"})
+            return
+        if reply.tool_calls:
+            answer, provider, model = await self._run_tool_calls(
+                reply.tool_calls, reply.provider)
+            saved = self.state.add_message("assistant", answer, provider)
+            speak_flag, audio_b64 = await self._reply_audio_payload(answer)
+            await self.broadcast({"type": "state", "state": "speaking"})
+            await self.broadcast({"type": "reply", "message": saved,
+                                  "model": model, "provider": provider,
+                                  "voice": self.active_voice_id,
+                                  "speak": speak_flag})
+            if audio_b64:
+                await self.broadcast({"type": "audio", "format": "wav",
+                                      "sample_rate": 22050, "data": audio_b64})
             await self.broadcast({"type": "state", "state": "idle"})
             return
         saved = self.state.add_message("assistant", reply.text, reply.provider)
@@ -1064,6 +1531,7 @@ class Core:
                 "memory": self._memory_snapshot(),
                 "reminders": self._reminder_snapshot(),
                 "tasks": self._task_snapshot(),
+                "tools": self.tools_snapshot(),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -1350,6 +1818,31 @@ class Core:
                                                      data.get("id", ""))
                     await ws.send(json.dumps({"type": "task-files", "id": data.get("id", ""),
                                               "files": files}, ensure_ascii=False))
+                # --- «Руки» (tool-calling): экран умений + подтверждения ---
+                elif kind == "tools":
+                    snap = await asyncio.to_thread(self.tools_snapshot)
+                    await ws.send(json.dumps({"type": "tools", **snap},
+                                             ensure_ascii=False))
+                elif kind == "tools-config":
+                    res = await asyncio.to_thread(
+                        self.set_tool_config,
+                        str(data.get("id") or ""),
+                        bool(data.get("enabled", True)),
+                        bool(data.get("ask", False)))
+                    if res.get("ok"):
+                        await self.broadcast({"type": "tools",
+                                              "tools": res["tools"]})
+                    else:
+                        await ws.send(json.dumps({"type": "error",
+                                                  "text": res.get("error", "Ошибка умений")},
+                                                 ensure_ascii=False))
+                elif kind == "tool-confirm-answer":
+                    ok = self.answer_tool_confirmation(
+                        str(data.get("id") or ""),
+                        bool(data.get("approved", False)))
+                    await ws.send(json.dumps({"type": "tool-confirm-answered",
+                                              "id": data.get("id", ""), "ok": ok},
+                                             ensure_ascii=False))
         except Exception:
             pass
         finally:

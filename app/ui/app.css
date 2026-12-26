@@ -311,6 +311,25 @@ a:hover { text-decoration: underline; }
 .reminder-item .reminder-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
 .reminder-item.is-fired { opacity: .62; }
 
+/* --- S09 floating alarm banner with a stop button --- */
+.alarm-banner {
+  position: fixed; top: var(--space-4); left: 50%; transform: translateX(-50%);
+  z-index: 1100; display: flex; align-items: center; gap: var(--space-3);
+  max-width: min(92vw, 560px);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface); border: 2px solid var(--color-accent);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-pop);
+  animation: alarmPulse 1.1s ease-in-out infinite;
+}
+.alarm-banner[hidden] { display: none; }
+.alarm-banner-icon { font-size: 1.4rem; flex: 0 0 auto; }
+.alarm-banner-text { font: var(--text-base) var(--font-sans); color: var(--color-text); overflow-wrap: anywhere; }
+.alarm-stop-btn { flex: 0 0 auto; }
+@keyframes alarmPulse {
+  0%, 100% { border-color: var(--color-accent); }
+  50% { border-color: var(--color-accent-strong); }
+}
+
 /* --- responsive (390px) --- */
 @media (max-width: 760px) {
   .shell { flex-direction: column; }
@@ -753,4 +772,76 @@ a:hover { text-decoration: underline; }
 
 .check-row input[type="checkbox"] {
   margin-top: 2px;
+}
+
+/* --- «Руки» (tool-calling): список умений и подтверждения ---------------- */
+.tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.tool-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+}
+
+.tool-row.is-off {
+  opacity: 0.55;
+}
+
+.tool-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.tool-title {
+  font: 600 var(--text-base, 1rem) var(--font-sans);
+  color: var(--color-text);
+}
+
+.tool-danger-badge {
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger);
+}
+
+.tool-desc {
+  margin: 4px 0 0;
+  font: var(--text-sm) var(--font-sans);
+}
+
+.tool-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  align-items: flex-start;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+
+.tool-toggle-label,
+.tool-ask-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  margin: 0;
+  font: var(--text-sm) var(--font-sans);
+  color: var(--color-text-muted);
+}
+
+.tool-requirement {
+  grid-column: 1 / -1;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-muted);
+  font: var(--text-sm) var(--font-sans);
 }

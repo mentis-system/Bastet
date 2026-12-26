@@ -92,3 +92,28 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   available; owner's text walkthrough of each tab would help), offline Vosk/Piper
   settings beyond paths (same wheels gap), iOS shell.
   recurrence, budgets as plans beyond 'plan' kind.
+- HANDS thin slice (tool-calling, release-1 #5/#13/#14) · 2026-12-26 · done ·
+  New `app/core/tools.py`: registry of 9 abilities (money_add, reminder_set,
+  task_add, calendar_list, note_save, client_note + safe calc, weather,
+  web_search) with OpenAI-style JSON-schema parameters, dangerous/ask flags,
+  owner settings in `tools_config` (enabled/ask per ability). Brains:
+  `BrainReply.tool_calls`; ByokBrain/LocalBrain send `tools`+`tool_choice`
+  and parse tool_calls (Ollama /api/chat + OpenAI /v1); EchoBrain has a
+  deterministic keyword fallback so the demo works without a key. Server:
+  `_execute_tool` writes into the same state tables as the screens (new
+  `client_notes` table for CRM-lite), owner confirmation via WS
+  `tool-confirm`/`tool-confirm-answer` (same pattern as F08 task confirm,
+  180 s timeout = decline), `tool-executed` events + instant screen refresh
+  (planner/reminders/memory/tasks); echo replies use a server-side Russian
+  summary, real brains get a second composing call. Safe calc via ast
+  whitelist; weather via wttr.in; web_search via SearXNG (setting
+  `searxng_url`) or DuckDuckGo HTML fallback. UI: real «Руки» screen
+  (#view-hands) replaces the red stub — toggles, «спрашивать разрешение»
+  checkboxes, «опасное» badge, requirement plates; confirmation card in the
+  chat view. Tests: new `app/tools_smoke.py` 5/5 PASS (registry in hello,
+  calc without confirm, expense -> confirm -> money record with category
+  guess, owner decline -> nothing written, disabling an ability), existing
+  smoke_test.py PASS, check_ui.py OK (hands view registered, 30 stubs left).
+  Missing vs prototype: the other ~68 abilities (media/system/communication/
+  AI-generation groups), SearXNG field on the screen (setting exists in DB),
+  voice-owner gating (security screen, release-1 #4).

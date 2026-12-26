@@ -37,6 +37,9 @@ ALLOWED_HOSTS = {
     "openrouter.ai", "api.together.xyz", "api.fireworks.ai",
     "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
     "www.w3.org", "w3.org",
+    # «Руки» релиза 1: бесплатные умения без ключей — погода (wttr.in)
+    # и запасной поиск (DuckDuckGo HTML); основной поиск — свой SearXNG.
+    "wttr.in", "html.duckduckgo.com",
 }
 # на github.com допускаются только свои репозитории и репозиторий методологии
 ALLOWED_GITHUB_PATHS = ("mentis-system/", "Jakeschincariol/replica-skill")
