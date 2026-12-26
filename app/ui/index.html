@@ -28,6 +28,7 @@
       <button type="button" class="nav-item" data-view="planner">Календарь</button>
       <button type="button" class="nav-item" data-view="tasks">Задачи</button>
       <button type="button" class="nav-item" data-view="reminders">Напоминания и будильники</button>
+      <button type="button" class="nav-item" data-view="weather">Погода</button>
 
       <span class="nav-group-title">Финансы</span>
       <button type="button" class="nav-item" data-view="finance-personal">Личные</button>
@@ -672,19 +673,6 @@
       <p class="view-lead">Календарь событий месяца и список дел выбранного дня.
       Событие с пересечением времени не записывается сразу — сначала спросим «Записать?».</p>
 
-      <div class="card weather-card">
-        <div class="planner-head">
-          <h3 class="card-title">Погода</h3>
-          <form id="weatherForm" class="weather-form">
-            <label class="visually-hidden" for="weatherCity">Город</label>
-            <input id="weatherCity" type="text" maxlength="60"
-                   placeholder="город, например Москва" autocomplete="off">
-            <button type="submit" class="btn btn-ghost btn-sm">Показать</button>
-          </form>
-        </div>
-        <p class="muted" id="weatherStatus" role="status">Укажите город — и здесь будет текущая погода (бесплатный источник, без ключей).</p>
-      </div>
-
       <div class="card">
         <div class="planner-head">
           <button type="button" class="btn btn-ghost btn-sm" id="calPrevBtn" aria-label="Предыдущий месяц">‹</button>
@@ -835,6 +823,66 @@
           <li>Дальше работает как обычное приложение: диалог, календарь, деньги,
             память, напоминания и задачи.</li>
         </ol>
+      </div>
+    </section>
+
+    <!-- Вкладка «Погода»: виджет сейчас + по часам + на неделю, мой город,
+         геолокация, города наблюдения. Источник — wttr.in, без ключей. -->
+    <section class="view" id="view-weather" aria-label="Погода">
+      <header class="view-header">
+        <h2 class="view-title">Погода</h2>
+        <div class="view-title-icons" aria-hidden="true">
+          <span class="icon-help" title="Справка">?</span>
+        </div>
+      </header>
+      <p class="view-lead">Погода там, где вам нужно: сейчас, сегодня по часам и на три дня
+      вперёд. Бесплатный источник, без ключей; город и города наблюдения хранятся на этом
+      компьютере. Кэш 15 минут — источник не нагружается.</p>
+
+      <div class="card weather-card">
+        <div class="planner-head">
+          <h3 class="card-title">Мой город</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="weatherGeoBtn">📍 Моё местоположение</button>
+        </div>
+        <form id="weatherForm" class="weather-form">
+          <label class="visually-hidden" for="weatherCity">Город и страна</label>
+          <input id="weatherCity" type="text" maxlength="80"
+                 placeholder="город и страна, например Москва, Россия" autocomplete="off">
+          <button type="submit" class="btn btn-primary btn-sm">Показать</button>
+        </form>
+        <p class="muted" id="weatherStatus" role="status">Укажите город — или включите геолокацию, и погода подтянется автоматически.</p>
+      </div>
+
+      <div class="card weather-now-card" id="weatherNowCard" hidden>
+        <div class="weather-now">
+          <div class="weather-now-temp" id="weatherNowTemp">—</div>
+          <div class="weather-now-info">
+            <div class="weather-now-city" id="weatherNowCity"></div>
+            <div class="weather-now-desc muted" id="weatherNowDesc"></div>
+            <div class="weather-now-meta muted" id="weatherNowMeta"></div>
+          </div>
+        </div>
+        <h3 class="subhead">Сегодня по часам</h3>
+        <div class="weather-hourly" id="weatherHourly"></div>
+        <h3 class="subhead">На неделю</h3>
+        <div class="weather-days" id="weatherDays"></div>
+      </div>
+
+      <div class="card">
+        <div class="planner-head">
+          <h3 class="card-title">Наблюдение</h3>
+          <p class="muted">Города, за которыми вы следите — с указанием страны.</p>
+        </div>
+        <div id="weatherWatchList" class="weather-watch">
+          <p class="muted">Городов на наблюдении пока нет.</p>
+        </div>
+        <form id="weatherWatchForm" class="weather-form">
+          <label class="visually-hidden" for="weatherWatchCity">Город</label>
+          <input id="weatherWatchCity" type="text" maxlength="60" placeholder="город" autocomplete="off">
+          <label class="visually-hidden" for="weatherWatchCountry">Страна</label>
+          <input id="weatherWatchCountry" type="text" maxlength="60" placeholder="страна" autocomplete="off">
+          <button type="submit" class="btn btn-ghost btn-sm">Добавить</button>
+        </form>
       </div>
     </section>
 

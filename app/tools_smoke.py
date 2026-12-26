@@ -131,33 +131,60 @@ async def main() -> int:
                     f"выключенное умение сработало: {reply['message']['text']}"
                 print("5. выключение умения: OK", flush=True)
 
-                # --- 6. погода на «Календаре»: WS round-trip без сети --------
-                orig_weather = srv_mod._weather_now
+                # --- 6. вкладка «Погода»: виджет, кэш, наблюдение, гео -------
+                orig_detail = srv_mod._weather_detail
                 calls = {"n": 0}
 
-                def fake_weather(city):
+                def fake_detail(location):
                     calls["n"] += 1
-                    return {"ok": True, "summary": f"Тест: в городе {city} +7°C"}
+                    return {"ok": True, "city": location,
+                            "current": {"temp": 7, "feels": 5, "humidity": 80,
+                                        "wind": 10, "desc": "тест"},
+                            "today": {"date": "2026-12-26", "max": 8, "min": 2,
+                                      "hourly": [{"t": "03:00", "temp": 7,
+                                                  "desc": "тест"}]},
+                            "days": [{"date": "2026-12-26", "max": 8, "min": 2,
+                                      "desc": "тест"}],
+                            "summary": f"Тест: в городе {location} +7°C"}
 
-                srv_mod._weather_now = fake_weather
+                srv_mod._weather_detail = fake_detail
                 try:
+                    # 6a. город: структурированный ответ (виджет)
                     await ws.send(json.dumps({"type": "weather",
-                                              "city": "Тестград"}))
+                                              "city": "Тестград, Тестания"}))
                     w = await _wait_kind(ws, "weather")
-                    assert w["ok"] and "Тестград" in w["summary"], w
-                    assert not w["cached"], "первый запрос не должен браться из кэша"
-                    # Второй запрос того же города — из кэша (wttr.in не дёргаем).
+                    assert w["ok"] and "Тестград" in w["city"], w
+                    assert w["today"]["hourly"] and w["days"], w
+                    assert not w["cached"], "первый запрос не из кэша"
+                    # 6b. второй запрос — из кэша (wttr.in не дёргаем)
                     await ws.send(json.dumps({"type": "weather"}))
                     w2 = await _wait_kind(ws, "weather")
                     assert w2["ok"] and w2["cached"], w2
                     assert calls["n"] == 1, f"кэш не сработал: {calls}"
-                    # Город сохранился — запрос без города использует его.
-                    await ws.send(json.dumps({"type": "weather"}))
-                    w3 = await _wait_kind(ws, "weather")
-                    assert w3["ok"] and "Тестград" in w3.get("city", ""), w3
+                    # 6c. города наблюдения: add -> list -> remove
+                    await ws.send(json.dumps({"type": "weather-watch",
+                                              "op": "add", "city": "Дублин",
+                                              "country": "Ирландия"}))
+                    ww = await _wait_kind(ws, "weather-watch")
+                    assert ww["ok"] and any(c["city"] == "Дублин"
+                                            for c in ww["cities"]), ww
+                    await ws.send(json.dumps({"type": "weather-watch",
+                                              "op": "remove", "city": "Дублин"}))
+                    ww2 = await _wait_kind(ws, "weather-watch")
+                    assert not any(c["city"] == "Дублин" for c in ww2["cities"]), ww2
+                    # 6d. геолокация: координаты сохраняются, ответ — «Моё местоположение»
+                    await ws.send(json.dumps({"type": "weather-geo", "lat": 55.75,
+                                              "lon": 37.62, "enabled": True}))
+                    wg = await _wait_kind(ws, "weather")
+                    assert wg["ok"] and wg.get("geo") and wg.get("geo_enabled"), wg
+                    assert wg["city"] == "Моё местоположение", wg
+                    # запрос с geo=true использует сохранённые координаты
+                    await ws.send(json.dumps({"type": "weather", "geo": True}))
+                    wgeo = await _wait_kind(ws, "weather")
+                    assert wgeo["ok"] and wgeo.get("geo"), wgeo
                 finally:
-                    srv_mod._weather_now = orig_weather
-                print("6. погода на планировщике: OK", flush=True)
+                    srv_mod._weather_detail = orig_detail
+                print("6. вкладка «Погода»: OK", flush=True)
 
                 print("TOOLS SMOKE: PASS", flush=True)
 

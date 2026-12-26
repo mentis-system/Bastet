@@ -800,6 +800,148 @@ a:hover { text-decoration: underline; }
   color: var(--color-danger);
 }
 
+/* --- Вкладка «Погода»: виджет сейчас / по часам / на неделю / наблюдение -- */
+.weather-now {
+  display: flex;
+  gap: var(--space-4, 16px);
+  align-items: center;
+  margin-bottom: var(--space-3, 12px);
+}
+
+.weather-now-temp {
+  font: 700 3rem/1 var(--font-sans);
+  color: var(--color-text);
+  min-width: 110px;
+}
+
+.weather-now-city {
+  font: 600 var(--text-lg, 1.125rem) var(--font-sans);
+  color: var(--color-text);
+}
+
+.weather-now-desc {
+  font: var(--text-base) var(--font-sans);
+  margin-top: 2px;
+}
+
+.weather-now-meta {
+  font: var(--text-sm) var(--font-sans);
+  margin-top: 2px;
+}
+
+.weather-hourly {
+  display: flex;
+  gap: var(--space-2, 8px);
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.weather-hour {
+  min-width: 72px;
+  text-align: center;
+  padding: 8px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  flex: 0 0 auto;
+}
+
+.weather-hour-t {
+  font: var(--text-sm) var(--font-sans);
+  color: var(--color-text-muted);
+}
+
+.weather-hour-temp {
+  font: 600 var(--text-lg, 1.125rem) var(--font-sans);
+  color: var(--color-text);
+  margin: 2px 0;
+}
+
+.weather-hour-desc {
+  font: 0.7rem/1.2 var(--font-sans);
+}
+
+.weather-days {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.weather-day {
+  display: grid;
+  grid-template-columns: 110px 1fr auto;
+  gap: var(--space-2, 8px);
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-2);
+}
+
+.weather-day-when {
+  font: 600 var(--text-base) var(--font-sans);
+  color: var(--color-text);
+}
+
+.weather-day-desc {
+  font: var(--text-sm) var(--font-sans);
+}
+
+.weather-day-temps {
+  font: 600 var(--text-base) var(--font-sans);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.weather-watch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  margin-bottom: var(--space-3, 12px);
+}
+
+.weather-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-2);
+}
+
+.weather-chip-show {
+  background: none;
+  border: none;
+  color: var(--color-text);
+  font: var(--text-sm) var(--font-sans);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.weather-chip-show:hover {
+  color: var(--color-accent-strong);
+}
+
+.weather-chip-remove {
+  background: none;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.weather-chip-remove:hover {
+  color: var(--color-danger);
+}
+
+#weatherGeoBtn.is-active {
+  border-color: var(--color-accent-strong);
+  color: var(--color-accent-strong);
+}
+
 /* --- «Руки» (tool-calling): список умений и подтверждения ---------------- */
 .tools-list {
   display: flex;

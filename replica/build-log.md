@@ -129,3 +129,19 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   scenario 6 (WS round-trip + cache + saved city, wttr.in patched — no
   network) 6/6 PASS; live probe on the running server returned real London
   weather. check_ui.py OK, node --check OK.
+- WEATHER tab (owner request, supersedes the planner card) · 2026-12-26 ·
+  done · Owner asked for a dedicated menu tab, widget-style: now + today
+  hourly + 3 days, «мой город» (city + country), browser geolocation
+  toggle, and a watchlist of cities (city + country). Planner card removed.
+  Server: `_wttr_fetch`/`_weather_detail` (j1 → current/today.hourly(8)/
+  days(3), ru descriptions), per-location 15-min cache, WS `weather`
+  {city?, geo?}, `weather-geo` {lat, lon, enabled} (coords saved, wttr.in
+  accepts "lat,lon"), `weather-watch` {op add|remove|list} stored in
+  settings `weather_watch`; hello carries weather_city/weather_watch/
+  weather_geo. UI: nav item «Погода», section #view-weather with three
+  cards (мой город + geo button / big-temp widget + hourly strip + day
+  rows / watchlist chips with show + remove), chip click loads that city.
+  Tests: tools_smoke.py scenario 6 extended (structured widget answer,
+  cache, watch add/remove, geo save + reuse; wttr.in patched) 6/6 PASS;
+  live probe returned real Moscow weather (-2°C, 8 hourly slots, 3 days).
+  check_ui.py OK, node --check OK.

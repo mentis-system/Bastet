@@ -150,16 +150,29 @@ def _safe_calc(expression: str) -> tuple[float | None, str]:
     return value, ""
 
 
+def _wttr_fetch(location: str) -> dict:
+    """Забирает wttr.in j1 (бесплатно, без ключа). Бросает при ошибке сети."""
+    url = "https://wttr.in/" + _urlparse.quote(location) + "?format=j1"
+    req = _urlreq.Request(url, headers={"User-Agent": "Bastet/1.0"})
+    with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _wttr_desc(rows: list | None) -> str:
+    """Описание из j1: приоритет русской строки lang_ru."""
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("value"):
+            return str(row["value"])
+    return ""
+
+
 def _weather_now(city: str) -> dict:
-    """Погода сейчас через wttr.in (бесплатно, без ключа). Сеть — в потоке."""
+    """Погода сейчас через wttr.in (умение «Руки»). Сеть — в потоке."""
     city = (city or "").strip()
     if not city:
         return {"ok": False, "summary": "Город не назван — спросите владельца"}
-    url = "https://wttr.in/" + _urlparse.quote(city) + "?format=j1"
-    req = _urlreq.Request(url, headers={"User-Agent": "Bastet/1.0"})
     try:
-        with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
-            data = json.loads(resp.read().decode("utf-8"))
+        data = _wttr_fetch(city)
     except Exception as exc:  # noqa: BLE001 — честный ответ об ошибке сети
         return {"ok": False, "summary": f"Погода не отвечает: {exc}"}
     try:
@@ -168,8 +181,8 @@ def _weather_now(city: str) -> dict:
         feels = cur.get("FeelsLikeC", "?")
         humidity = cur.get("humidity", "?")
         wind = cur.get("windspeedKmph", "?")
-        desc_rows = cur.get("lang_ru") or cur.get("weatherDesc") or []
-        desc = (desc_rows[0].get("value") if desc_rows else "") or ""
+        desc = _wttr_desc(cur.get("lang_ru")) or \
+            _wttr_desc(cur.get("weatherDesc"))
     except (KeyError, IndexError, TypeError):
         return {"ok": False, "summary": "Не понял ответ погоды"}
     return {"ok": True,
@@ -177,6 +190,63 @@ def _weather_now(city: str) -> dict:
                         + (f" (ощущается как {feels}°C)" if feels != "?" else "")
                         + (f", {desc}" if desc else "")
                         + f". Влажность {humidity}%, ветер {wind} км/ч.")}
+
+
+def _weather_detail(location: str) -> dict:
+    """Виджет погоды: сейчас + сегодня по часам + 3 дня (wttr.in j1).
+
+    location — «город[, страна]» или «lat,lon» (геолокация). Возвращает
+    {ok, city, current, today{date,max,min,hourly[]}, days[], summary}.
+    """
+    location = (location or "").strip()
+    if not location:
+        return {"ok": False, "city": "", "summary": "Место не указано"}
+    try:
+        data = _wttr_fetch(location)
+    except Exception as exc:  # noqa: BLE001 — честный ответ об ошибке сети
+        return {"ok": False, "city": location,
+                "summary": f"Погода не отвечает: {exc}"}
+    try:
+        cur = data["current_condition"][0]
+        current = {
+            "temp": cur.get("temp_C"),
+            "feels": cur.get("FeelsLikeC"),
+            "humidity": cur.get("humidity"),
+            "wind": cur.get("windspeedKmph"),
+            "desc": _wttr_desc(cur.get("lang_ru"))
+            or _wttr_desc(cur.get("weatherDesc")),
+        }
+        weather_days = data.get("weather") or []
+        days = []
+        for wd in weather_days[:3]:
+            hourly = wd.get("hourly") or []
+            desc = ""
+            for h in hourly:
+                desc = _wttr_desc(h.get("lang_ru")) or \
+                    _wttr_desc(h.get("weatherDesc"))
+                if desc:
+                    break
+            days.append({"date": wd.get("date"), "max": wd.get("maxtempC"),
+                         "min": wd.get("mintempC"), "desc": desc})
+        today = weather_days[0] if weather_days else {}
+        hourly = []
+        for h in (today.get("hourly") or []):
+            t = str(h.get("time", "")).zfill(4)
+            label = f"{t[:-2]}:{t[-2:]}" if len(t) == 4 else t
+            hourly.append({"t": label, "temp": h.get("tempC"),
+                           "desc": _wttr_desc(h.get("lang_ru"))
+                           or _wttr_desc(h.get("weatherDesc"))})
+        temp = current["temp"]
+        summary = (f"Погода в городе {location}: {temp}°C"
+                   if temp is not None else f"Погода: {location}")
+        return {"ok": True, "city": location, "current": current,
+                "today": {"date": today.get("date"),
+                          "max": today.get("maxtempC"),
+                          "min": today.get("mintempC"),
+                          "hourly": hourly},
+                "days": days, "summary": summary}
+    except (KeyError, IndexError, TypeError):
+        return {"ok": False, "city": location, "summary": "Не понял ответ погоды"}
 
 
 def _web_search(state: State, query: str) -> dict:
@@ -1128,32 +1198,95 @@ class Core:
         self.state.set_json_setting("tools_config", cfg)
         return {"ok": True, **self.tools_snapshot()}
 
-    # --- «Погода» на экране планировщика (тот же wttr.in, что и умение) -----
+    # --- Вкладка «Погода» (тот же wttr.in, что и умение «Руки») -------------
     WEATHER_CACHE_SECONDS = 900.0  # 15 минут: wttr.in не дёргаем на каждый взгляд
 
-    def weather_request(self, city: str = "") -> dict:
-        """Погода для карточки на «Календаре»: город из запроса или сохранённый.
+    def _weather_cached(self, location: str) -> dict:
+        """Виджет-ответ с кэшем на WEATHER_CACHE_SECONDS (ключ — место)."""
+        now = time.time()
+        key = location.casefold()
+        entry = self._weather_cache.get(key)
+        if entry and now - float(entry.get("ts") or 0) < self.WEATHER_CACHE_SECONDS:
+            result = dict(entry.get("result") or {})
+            result["cached"] = True
+            return result
+        result = _weather_detail(location)
+        if result.get("ok"):
+            self._weather_cache[key] = {"ts": now, "result": result}
+        result["cached"] = False
+        return result
 
-        Тот же бесплатный wttr.in, что и умение weather («Руки»), — ключи
-        не нужны. Ответ кэшируется на WEATHER_CACHE_SECONDS.
+    def weather_request(self, city: str = "", geo: bool = False) -> dict:
+        """Погода для вкладки «Погода»: город, геолокация или сохранённый город.
+
+        Бесплатный wttr.in без ключей; ответ кэшируется на 15 минут.
         """
+        if geo:
+            coords = self.state.get_setting("weather_geo_coords", "").strip()
+            if not coords:
+                return {"ok": False, "city": "", "cached": False,
+                        "summary": "Геолокация не включена — нажмите «Моё "
+                                   "местоположение» и разрешите доступ."}
+            result = self._weather_cached(coords)
+            result["city"] = "Моё местоположение"
+            result["geo"] = True
+            return result
         city = (city or "").strip() or \
             self.state.get_setting("weather_city", "").strip()
         if not city:
             return {"ok": False, "city": "", "cached": False,
-                    "summary": "Укажите город — и здесь будет текущая погода."}
+                    "summary": "Укажите город — и здесь будет погода: "
+                               "сейчас, сегодня по часам и на три дня."}
         self.state.set_setting("weather_city", city)
-        now = time.time()
-        cache = self._weather_cache
-        if (cache.get("city", "").casefold() == city.casefold()
-                and now - float(cache.get("ts") or 0) < self.WEATHER_CACHE_SECONDS):
-            result = dict(cache.get("result") or {})
-            result.update({"city": city, "cached": True})
-            return result
-        result = _weather_now(city)
-        if result.get("ok"):
-            self._weather_cache = {"city": city, "ts": now, "result": result}
-        return dict(result, city=city, cached=False)
+        return self._weather_cached(city)
+
+    def weather_geo_request(self, lat, lon, enabled: bool = True) -> dict:
+        """Геолокация из браузера: сохранить координаты и показать погоду там."""
+        if not enabled:
+            self.state.set_setting("weather_geo_enabled", "0")
+            return {"ok": True, "geo_enabled": False}
+        try:
+            lat_f, lon_f = float(lat), float(lon)
+        except (TypeError, ValueError):
+            return {"ok": False, "geo_enabled": True,
+                    "summary": "Не понял координаты — попробуйте ещё раз."}
+        self.state.set_setting("weather_geo_enabled", "1")
+        coords = f"{lat_f:.4f},{lon_f:.4f}"
+        self.state.set_setting("weather_geo_coords", coords)
+        result = self._weather_cached(coords)
+        result["city"] = "Моё местоположение"
+        result["geo"] = True
+        result["geo_enabled"] = True
+        return result
+
+    def _weather_watch_list(self) -> list:
+        """Список городов наблюдения (всегда list: get_json_setting отдаёт {}
+        для пустого значения — приводим к списку)."""
+        cities = self.state.get_json_setting("weather_watch", [])
+        return cities if isinstance(cities, list) else []
+
+    def weather_watch_request(self, op: str, city: str = "",
+                              country: str = "") -> dict:
+        """Города «наблюдения»: add | remove | list (хранятся в settings)."""
+        cities = self._weather_watch_list()
+        if op == "add":
+            city = (city or "").strip()
+            if not city:
+                return {"ok": False, "cities": cities,
+                        "error": "Укажите город"}
+            if not any(str(c.get("city", "")).casefold() == city.casefold()
+                       for c in cities):
+                cities.append({"city": city, "country": (country or "").strip()})
+                self.state.set_json_setting("weather_watch", cities)
+            return {"ok": True, "cities": cities}
+        if op == "remove":
+            keep = [c for c in cities
+                    if str(c.get("city", "")).casefold()
+                    != (city or "").strip().casefold()]
+            if len(keep) != len(cities):
+                self.state.set_json_setting("weather_watch", keep)
+            return {"ok": True, "cities": keep}
+        return {"ok": True, "cities": cities}
 
     def answer_tool_confirmation(self, call_id: str, approved: bool) -> bool:
         """Ответ владельца на подтверждение умения (паттерн _task_confirm)."""
@@ -1562,6 +1695,9 @@ class Core:
                 "tasks": self._task_snapshot(),
                 "tools": self.tools_snapshot(),
                 "weather_city": self.state.get_setting("weather_city", ""),
+                "weather_watch": self._weather_watch_list(),
+                "weather_geo": self.state.get_setting(
+                    "weather_geo_enabled", "") == "1",
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -1868,8 +2004,23 @@ class Core:
                                                  ensure_ascii=False))
                 elif kind == "weather":
                     res = await asyncio.to_thread(
-                        self.weather_request, str(data.get("city") or ""))
+                        self.weather_request, str(data.get("city") or ""),
+                        bool(data.get("geo")))
                     await ws.send(json.dumps({"type": "weather", **res},
+                                             ensure_ascii=False))
+                elif kind == "weather-geo":
+                    res = await asyncio.to_thread(
+                        self.weather_geo_request, data.get("lat"),
+                        data.get("lon"), bool(data.get("enabled", True)))
+                    await ws.send(json.dumps({"type": "weather", **res},
+                                             ensure_ascii=False))
+                elif kind == "weather-watch":
+                    res = await asyncio.to_thread(
+                        self.weather_watch_request,
+                        str(data.get("op") or "list"),
+                        str(data.get("city") or ""),
+                        str(data.get("country") or ""))
+                    await ws.send(json.dumps({"type": "weather-watch", **res},
                                              ensure_ascii=False))
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(

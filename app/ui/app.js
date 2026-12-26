@@ -38,6 +38,18 @@ const els = {
   weatherForm: $("#weatherForm"),
   weatherCity: $("#weatherCity"),
   weatherStatus: $("#weatherStatus"),
+  weatherGeoBtn: $("#weatherGeoBtn"),
+  weatherNowCard: $("#weatherNowCard"),
+  weatherNowTemp: $("#weatherNowTemp"),
+  weatherNowCity: $("#weatherNowCity"),
+  weatherNowDesc: $("#weatherNowDesc"),
+  weatherNowMeta: $("#weatherNowMeta"),
+  weatherHourly: $("#weatherHourly"),
+  weatherDays: $("#weatherDays"),
+  weatherWatchList: $("#weatherWatchList"),
+  weatherWatchForm: $("#weatherWatchForm"),
+  weatherWatchCity: $("#weatherWatchCity"),
+  weatherWatchCountry: $("#weatherWatchCountry"),
   themeToggle: $("#themeToggle"),
   earsGrid: $("#earsGrid"),
   voiceGrid: $("#voiceGrid"),
@@ -1453,7 +1465,9 @@ els.nav.addEventListener("click", (e) => {
     if (btn.dataset.view === "hands" && wsOpen()) {
       ws.send(JSON.stringify({ type: "tools" }));
     }
-    if (btn.dataset.view === "planner") requestWeather();
+    if (btn.dataset.view === "weather") {
+      requestWeather(weatherGeoOn ? "" : (els.weatherCity ? els.weatherCity.value.trim() : ""), weatherGeoOn);
+    }
   }
 });
 
@@ -1850,6 +1864,8 @@ function handleServerMessage(data) {
       if (data.tasks) renderTaskList(data.tasks);
       if (data.tools) renderTools(data.tools.tools || []);
       if (data.weather_city && els.weatherCity) els.weatherCity.value = data.weather_city;
+      if (Array.isArray(data.weather_watch)) renderWeatherWatch(data.weather_watch);
+      if (data.weather_geo) setWeatherGeoUi(true);
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
@@ -2003,6 +2019,9 @@ function handleServerMessage(data) {
       break;
     case "weather":
       renderWeather(data);
+      break;
+    case "weather-watch":
+      renderWeatherWatch(data.cities || []);
       break;
     case "tool-confirm":
       showToolConfirm(data);
@@ -2357,32 +2376,183 @@ function switchTaskTab(tabName) {
   });
 }
 
-// --- «Погода» на «Календаре»: тот же wttr.in, что и умение weather ----------
-function requestWeather(city) {
+// --- Вкладка «Погода»: виджет сейчас/по часам/на неделю, мой город,
+//     геолокация, города наблюдения. Источник — wttr.in (без ключей). --------
+let weatherGeoOn = false;
+
+function requestWeather(city, geo) {
   if (!wsOpen()) return;
   const payload = { type: "weather" };
-  if (city) payload.city = city;
+  if (geo) payload.geo = true;
+  else if (city) payload.city = city;
   ws.send(JSON.stringify(payload));
 }
 
+function requestWeatherWatch(op, city, country) {
+  if (!wsOpen()) return;
+  ws.send(JSON.stringify({ type: "weather-watch", op: op || "list",
+                           city: city || "", country: country || "" }));
+}
+
+function setWeatherGeoUi(on) {
+  weatherGeoOn = Boolean(on);
+  if (!els.weatherGeoBtn) return;
+  els.weatherGeoBtn.textContent = weatherGeoOn
+    ? "📍 Моё местоположение (вкл.)" : "📍 Моё местоположение";
+  els.weatherGeoBtn.classList.toggle("is-active", weatherGeoOn);
+}
+
 function renderWeather(data) {
-  if (!els.weatherStatus) return;
-  if (data.ok) {
-    els.weatherStatus.textContent = data.summary || "Погода готова.";
-    els.weatherStatus.classList.remove("weather-error");
-  } else {
-    els.weatherStatus.textContent = data.summary || "Погода пока недоступна.";
+  if (data.geo_enabled !== undefined) setWeatherGeoUi(data.geo_enabled);
+  const errRe = /не отвечает|не понял|ошибк|не включена|координаты/i;
+  if (els.weatherStatus) {
+    els.weatherStatus.textContent = data.ok ? "" : (data.summary || "");
     els.weatherStatus.classList.toggle("weather-error",
-      Boolean((data.summary || "").match(/не отвечает|не понял|ошибк/i)));
+      !data.ok && errRe.test(data.summary || ""));
   }
+  if (!els.weatherNowCard) return;
+  if (!data.ok) {
+    els.weatherNowCard.hidden = true;
+    return;
+  }
+  els.weatherNowCard.hidden = false;
+  const cur = data.current || {};
+  const today = data.today || {};
+  els.weatherNowTemp.textContent =
+    (cur.temp !== undefined && cur.temp !== null) ? `${cur.temp}°` : "—";
+  els.weatherNowCity.textContent = data.city || "";
+  els.weatherNowDesc.textContent = cur.desc || "";
+  const meta = [];
+  if (cur.feels !== undefined && cur.feels !== null) meta.push(`ощущается как ${cur.feels}°`);
+  if (cur.humidity) meta.push(`влажность ${cur.humidity}%`);
+  if (cur.wind) meta.push(`ветер ${cur.wind} км/ч`);
+  if (today.max !== undefined && today.max !== null) meta.push(`сегодня ${today.min}…${today.max}°`);
+  els.weatherNowMeta.textContent = meta.join(" · ");
+
+  els.weatherHourly.innerHTML = "";
+  (today.hourly || []).forEach((h) => {
+    const cell = document.createElement("div");
+    cell.className = "weather-hour";
+    const t = document.createElement("div");
+    t.className = "weather-hour-t";
+    t.textContent = h.t || "";
+    const temp = document.createElement("div");
+    temp.className = "weather-hour-temp";
+    temp.textContent = (h.temp !== undefined && h.temp !== null) ? `${h.temp}°` : "—";
+    const desc = document.createElement("div");
+    desc.className = "weather-hour-desc muted";
+    desc.textContent = h.desc || "";
+    cell.appendChild(t);
+    cell.appendChild(temp);
+    cell.appendChild(desc);
+    els.weatherHourly.appendChild(cell);
+  });
+
+  els.weatherDays.innerHTML = "";
+  const dayNames = ["Сегодня", "Завтра", "Послезавтра"];
+  (data.days || []).forEach((d, i) => {
+    const row = document.createElement("div");
+    row.className = "weather-day";
+    const when = document.createElement("div");
+    when.className = "weather-day-when";
+    when.textContent = dayNames[i] || (d.date || "");
+    const desc = document.createElement("div");
+    desc.className = "weather-day-desc muted";
+    desc.textContent = d.desc || "";
+    const temps = document.createElement("div");
+    temps.className = "weather-day-temps";
+    temps.textContent = `${d.min}…${d.max}°`;
+    row.appendChild(when);
+    row.appendChild(desc);
+    row.appendChild(temps);
+    els.weatherDays.appendChild(row);
+  });
+}
+
+function renderWeatherWatch(cities) {
+  if (!els.weatherWatchList) return;
+  els.weatherWatchList.innerHTML = "";
+  const list = cities || [];
+  if (!list.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Городов на наблюдении пока нет.";
+    els.weatherWatchList.appendChild(p);
+    return;
+  }
+  list.forEach((c) => {
+    const chip = document.createElement("span");
+    chip.className = "weather-chip";
+    const label = document.createElement("button");
+    label.type = "button";
+    label.className = "weather-chip-show";
+    label.textContent = c.country ? `${c.city}, ${c.country}` : (c.city || "");
+    label.title = "Показать погоду этого города";
+    label.addEventListener("click", () => {
+      requestWeather(`${c.city}${c.country ? ", " + c.country : ""}`, false);
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "weather-chip-remove";
+    remove.textContent = "✕";
+    remove.title = "Убрать из наблюдения";
+    remove.addEventListener("click", () => requestWeatherWatch("remove", c.city, ""));
+    chip.appendChild(label);
+    chip.appendChild(remove);
+    els.weatherWatchList.appendChild(chip);
+  });
 }
 
 if (els.weatherForm) {
   els.weatherForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const city = els.weatherCity.value.trim();
+    setWeatherGeoUi(false);
     els.weatherStatus.textContent = city ? "Смотрю погоду…" : "";
-    requestWeather(city);
+    requestWeather(city, false);
+  });
+}
+
+if (els.weatherWatchForm) {
+  els.weatherWatchForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const city = els.weatherWatchCity.value.trim();
+    const country = els.weatherWatchCountry.value.trim();
+    if (!city) return;
+    requestWeatherWatch("add", city, country);
+    els.weatherWatchCity.value = "";
+    els.weatherWatchCountry.value = "";
+  });
+}
+
+if (els.weatherGeoBtn) {
+  els.weatherGeoBtn.addEventListener("click", () => {
+    if (weatherGeoOn) {
+      setWeatherGeoUi(false);
+      if (wsOpen()) ws.send(JSON.stringify({ type: "weather-geo", enabled: false }));
+      return;
+    }
+    if (!navigator.geolocation) {
+      els.weatherStatus.textContent = "Браузер не поддерживает геолокацию — укажите город вручную.";
+      return;
+    }
+    els.weatherStatus.textContent = "Прошу разрешение на геолокацию…";
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setWeatherGeoUi(true);
+        if (wsOpen()) {
+          ws.send(JSON.stringify({ type: "weather-geo",
+                                   lat: pos.coords.latitude,
+                                   lon: pos.coords.longitude,
+                                   enabled: true }));
+        }
+        els.weatherStatus.textContent = "";
+      },
+      () => {
+        els.weatherStatus.textContent =
+          "Геолокация не разрешена — укажите город вручную.";
+      },
+      { timeout: 10000, maximumAge: 300000 });
   });
 }
 
