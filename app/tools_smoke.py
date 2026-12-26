@@ -131,6 +131,34 @@ async def main() -> int:
                     f"выключенное умение сработало: {reply['message']['text']}"
                 print("5. выключение умения: OK", flush=True)
 
+                # --- 6. погода на «Календаре»: WS round-trip без сети --------
+                orig_weather = srv_mod._weather_now
+                calls = {"n": 0}
+
+                def fake_weather(city):
+                    calls["n"] += 1
+                    return {"ok": True, "summary": f"Тест: в городе {city} +7°C"}
+
+                srv_mod._weather_now = fake_weather
+                try:
+                    await ws.send(json.dumps({"type": "weather",
+                                              "city": "Тестград"}))
+                    w = await _wait_kind(ws, "weather")
+                    assert w["ok"] and "Тестград" in w["summary"], w
+                    assert not w["cached"], "первый запрос не должен браться из кэша"
+                    # Второй запрос того же города — из кэша (wttr.in не дёргаем).
+                    await ws.send(json.dumps({"type": "weather"}))
+                    w2 = await _wait_kind(ws, "weather")
+                    assert w2["ok"] and w2["cached"], w2
+                    assert calls["n"] == 1, f"кэш не сработал: {calls}"
+                    # Город сохранился — запрос без города использует его.
+                    await ws.send(json.dumps({"type": "weather"}))
+                    w3 = await _wait_kind(ws, "weather")
+                    assert w3["ok"] and "Тестград" in w3.get("city", ""), w3
+                finally:
+                    srv_mod._weather_now = orig_weather
+                print("6. погода на планировщике: OK", flush=True)
+
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())

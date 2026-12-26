@@ -256,6 +256,8 @@ class Core:
         self.task_confirmations: dict[str, asyncio.Future] = {}
         # «Руки» (релиз 1, #14): подтверждения умений ждут ответа владельца.
         self.tool_confirmations: dict[str, asyncio.Future] = {}
+        # Кэш погоды для карточки «Календаря»: {city, ts, result}.
+        self._weather_cache: dict = {}
         # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
         # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
         self._provider_probes: list[tuple[str, object]] = []
@@ -1126,6 +1128,33 @@ class Core:
         self.state.set_json_setting("tools_config", cfg)
         return {"ok": True, **self.tools_snapshot()}
 
+    # --- «Погода» на экране планировщика (тот же wttr.in, что и умение) -----
+    WEATHER_CACHE_SECONDS = 900.0  # 15 минут: wttr.in не дёргаем на каждый взгляд
+
+    def weather_request(self, city: str = "") -> dict:
+        """Погода для карточки на «Календаре»: город из запроса или сохранённый.
+
+        Тот же бесплатный wttr.in, что и умение weather («Руки»), — ключи
+        не нужны. Ответ кэшируется на WEATHER_CACHE_SECONDS.
+        """
+        city = (city or "").strip() or \
+            self.state.get_setting("weather_city", "").strip()
+        if not city:
+            return {"ok": False, "city": "", "cached": False,
+                    "summary": "Укажите город — и здесь будет текущая погода."}
+        self.state.set_setting("weather_city", city)
+        now = time.time()
+        cache = self._weather_cache
+        if (cache.get("city", "").casefold() == city.casefold()
+                and now - float(cache.get("ts") or 0) < self.WEATHER_CACHE_SECONDS):
+            result = dict(cache.get("result") or {})
+            result.update({"city": city, "cached": True})
+            return result
+        result = _weather_now(city)
+        if result.get("ok"):
+            self._weather_cache = {"city": city, "ts": now, "result": result}
+        return dict(result, city=city, cached=False)
+
     def answer_tool_confirmation(self, call_id: str, approved: bool) -> bool:
         """Ответ владельца на подтверждение умения (паттерн _task_confirm)."""
         future = self.tool_confirmations.get(call_id)
@@ -1532,6 +1561,7 @@ class Core:
                 "reminders": self._reminder_snapshot(),
                 "tasks": self._task_snapshot(),
                 "tools": self.tools_snapshot(),
+                "weather_city": self.state.get_setting("weather_city", ""),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -1836,6 +1866,11 @@ class Core:
                         await ws.send(json.dumps({"type": "error",
                                                   "text": res.get("error", "Ошибка умений")},
                                                  ensure_ascii=False))
+                elif kind == "weather":
+                    res = await asyncio.to_thread(
+                        self.weather_request, str(data.get("city") or ""))
+                    await ws.send(json.dumps({"type": "weather", **res},
+                                             ensure_ascii=False))
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),

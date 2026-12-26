@@ -35,6 +35,9 @@ const els = {
   toolConfirmText: $("#toolConfirmText"),
   toolConfirmYes: $("#toolConfirmYes"),
   toolConfirmNo: $("#toolConfirmNo"),
+  weatherForm: $("#weatherForm"),
+  weatherCity: $("#weatherCity"),
+  weatherStatus: $("#weatherStatus"),
   themeToggle: $("#themeToggle"),
   earsGrid: $("#earsGrid"),
   voiceGrid: $("#voiceGrid"),
@@ -1450,6 +1453,7 @@ els.nav.addEventListener("click", (e) => {
     if (btn.dataset.view === "hands" && wsOpen()) {
       ws.send(JSON.stringify({ type: "tools" }));
     }
+    if (btn.dataset.view === "planner") requestWeather();
   }
 });
 
@@ -1845,6 +1849,7 @@ function handleServerMessage(data) {
       renderProviders(data.providers || []);
       if (data.tasks) renderTaskList(data.tasks);
       if (data.tools) renderTools(data.tools.tools || []);
+      if (data.weather_city && els.weatherCity) els.weatherCity.value = data.weather_city;
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
@@ -1995,6 +2000,9 @@ function handleServerMessage(data) {
       break;
     case "tools":
       renderTools(data.tools || []);
+      break;
+    case "weather":
+      renderWeather(data);
       break;
     case "tool-confirm":
       showToolConfirm(data);
@@ -2346,6 +2354,35 @@ function switchTaskTab(tabName) {
   });
   document.querySelectorAll(".task-tab-panel").forEach((panel) => {
     panel.classList.toggle("is-active", panel.id === "task" + tabName.charAt(0).toUpperCase() + tabName.slice(1) + "Panel");
+  });
+}
+
+// --- «Погода» на «Календаре»: тот же wttr.in, что и умение weather ----------
+function requestWeather(city) {
+  if (!wsOpen()) return;
+  const payload = { type: "weather" };
+  if (city) payload.city = city;
+  ws.send(JSON.stringify(payload));
+}
+
+function renderWeather(data) {
+  if (!els.weatherStatus) return;
+  if (data.ok) {
+    els.weatherStatus.textContent = data.summary || "Погода готова.";
+    els.weatherStatus.classList.remove("weather-error");
+  } else {
+    els.weatherStatus.textContent = data.summary || "Погода пока недоступна.";
+    els.weatherStatus.classList.toggle("weather-error",
+      Boolean((data.summary || "").match(/не отвечает|не понял|ошибк/i)));
+  }
+}
+
+if (els.weatherForm) {
+  els.weatherForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const city = els.weatherCity.value.trim();
+    els.weatherStatus.textContent = city ? "Смотрю погоду…" : "";
+    requestWeather(city);
   });
 }
 

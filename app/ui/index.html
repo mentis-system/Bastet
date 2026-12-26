@@ -672,6 +672,19 @@
       <p class="view-lead">Календарь событий месяца и список дел выбранного дня.
       Событие с пересечением времени не записывается сразу — сначала спросим «Записать?».</p>
 
+      <div class="card weather-card">
+        <div class="planner-head">
+          <h3 class="card-title">Погода</h3>
+          <form id="weatherForm" class="weather-form">
+            <label class="visually-hidden" for="weatherCity">Город</label>
+            <input id="weatherCity" type="text" maxlength="60"
+                   placeholder="город, например Москва" autocomplete="off">
+            <button type="submit" class="btn btn-ghost btn-sm">Показать</button>
+          </form>
+        </div>
+        <p class="muted" id="weatherStatus" role="status">Укажите город — и здесь будет текущая погода (бесплатный источник, без ключей).</p>
+      </div>
+
       <div class="card">
         <div class="planner-head">
           <button type="button" class="btn btn-ghost btn-sm" id="calPrevBtn" aria-label="Предыдущий месяц">‹</button>

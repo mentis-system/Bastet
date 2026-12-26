@@ -117,3 +117,15 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   Missing vs prototype: the other ~68 abilities (media/system/communication/
   AI-generation groups), SearXNG field on the screen (setting exists in DB),
   voice-owner gating (security screen, release-1 #4).
+- WEATHER card on the planner · 2026-12-26 · done ·
+  Owner asked for a weather tab; placed it as a card at the top of the
+  planner screen (no new nav section). Same keyless wttr.in source as the
+  weather ability: new WS message `weather` {city?} -> Core.weather_request
+  (city falls back to the saved `weather_city` setting, saved on use,
+  15-minute in-memory cache so wttr.in is not hit on every glance); hello
+  carries `weather_city` to prefill the input. UI: city input + «Показать»
+  button in #view-planner, auto-refresh request when the planner opens,
+  honest error text in red when the source is down. Tests: tools_smoke.py
+  scenario 6 (WS round-trip + cache + saved city, wttr.in patched — no
+  network) 6/6 PASS; live probe on the running server returned real London
+  weather. check_ui.py OK, node --check OK.

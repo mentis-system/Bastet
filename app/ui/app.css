@@ -774,6 +774,32 @@ a:hover { text-decoration: underline; }
   margin-top: 2px;
 }
 
+/* --- «Погода» на «Календаре» ---------------------------------------------- */
+.weather-form {
+  display: flex;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+.weather-form input {
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-input);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--text-sm) var(--font-sans);
+  min-width: 180px;
+}
+
+.weather-form input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.weather-error {
+  color: var(--color-danger);
+}
+
 /* --- «Руки» (tool-calling): список умений и подтверждения ---------------- */
 .tools-list {
   display: flex;
