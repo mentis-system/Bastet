@@ -190,12 +190,86 @@ class Core:
                 })
             return out
 
+        cfg = self.state.get_json_setting("voice_config", {})
         return {
             "ears": pack(self.ears, self.active_ears_id),
             "voices": pack(self.voices, self.active_voice_id),
             "active_ears": self.active_ears_id,
             "active_voice": self.active_voice_id,
+            "piper_config": {
+                "voices_dir": cfg.get("piper_voices_dir", ""),
+                "voice": cfg.get("piper_voice", ""),
+            },
         }
+
+    async def _reply_audio_payload(self, text: str) -> tuple[bool, str]:
+        """Prepare speech for a reply. Returns (speak_flag, audio_b64).
+
+        speak_flag=True  → the browser should speak via Web Speech (browser
+                           voice active, OR server-side synthesis unavailable
+                           so we fall back — the owner is never left in silence).
+        audio_b64        → base64 WAV the browser should play instead, or "".
+        """
+        import base64
+        if self.active_voice_id == "none":
+            return False, ""
+        if self.active_voice_id == "browser":
+            return True, ""
+        # Server-side voice (piper / pyttsx3): synthesize now. If it works we
+        # send audio and tell the client NOT to use browser TTS; if synthesis
+        # fails (missing package/model) we fall back to the browser voice.
+        wav = b""
+        provider = self.voices.get(self.active_voice_id)
+        if provider and hasattr(provider, "synthesize"):
+            wav = await asyncio.to_thread(provider.synthesize, text) or b""
+        if wav:
+            return False, base64.b64encode(wav).decode("ascii")
+        return True, ""
+
+    def _preview_synth(self, provider_id: str, cfg_in: dict, text: str) -> dict:
+        """Synthesize a preview phrase for the voice-settings «Прослушать»
+        button. Uses the config from the form (merged over the saved config),
+        so the owner hears the exact voice before saving. Returns a dict that
+        is sent verbatim over the WS as {'type': 'voice-preview', ...}."""
+        import base64
+        from core.voice import PiperVoice, Pyttsx3Voice
+
+        saved = self.state.get_json_setting("voice_config", {})
+        merged = dict(saved)
+        for k, v in (cfg_in or {}).items():
+            if v:
+                merged[k] = v
+
+        if provider_id == "piper":
+            prov = PiperVoice(voices_dir=merged.get("piper_voices_dir", ""),
+                              voice_name=merged.get("piper_voice", ""))
+        elif provider_id == "pyttsx3":
+            prov = Pyttsx3Voice(
+                voice_id=merged.get("pyttsx3_voice_id", ""),
+                rate=int(merged.get("pyttsx3_rate", 180) or 180),
+                volume=float(merged.get("pyttsx3_volume", 1.0) or 1.0))
+        elif provider_id == "browser":
+            return {"type": "voice-preview", "ok": False,
+                    "error": "Браузерный голос синтезируется самим браузером — "
+                             "эта кнопка нужна для серверных голосов (Piper / pyttsx3)."}
+        else:
+            return {"type": "voice-preview", "ok": False,
+                    "error": f"Неизвестный голос: {provider_id or '(не выбран)'}"}
+
+        st = prov.status()
+        if st.state != "connected":
+            return {"type": "voice-preview", "ok": False,
+                    "error": st.detail or "Голос недоступен — проверьте настройки."}
+
+        wav = prov.synthesize(text)
+        if not wav:
+            return {"type": "voice-preview", "ok": False,
+                    "error": "Синтез вернул пустой результат. Убедитесь, что "
+                             "установлен piper-tts (pip install piper-tts) и что "
+                             "в папке лежат пары файлов .onnx + .onnx.json."}
+        return {"type": "voice-preview", "ok": True, "format": "wav",
+                "sample_rate": 22050,
+                "data": base64.b64encode(wav).decode("ascii")}
 
     def select_voice(self, kind: str, provider_id: str, config: dict) -> dict:
         """kind: 'ears' | 'voice'. Returns {'ok': bool, ...}."""
@@ -900,12 +974,16 @@ class Core:
                 else:
                     answer = res.get("error", "Не смогла поставить напоминание")
             saved = self.state.add_message("assistant", answer, self.active_id)
+            speak_flag, audio_b64 = await self._reply_audio_payload(answer)
             await self.broadcast({"type": "state", "state": "speaking"})
             await self.broadcast({"type": "reply", "message": saved,
                                   "model": None,
                                   "provider": self.active_id,
                                   "voice": self.active_voice_id,
-                                  "speak": self.active_voice_id != "none"})
+                                  "speak": speak_flag})
+            if audio_b64:
+                await self.broadcast({"type": "audio", "format": "wav",
+                                      "sample_rate": 22050, "data": audio_b64})
             await self.broadcast({"type": "state", "state": "idle"})
             return
         intent = self._memory_intent(text)
@@ -920,12 +998,16 @@ class Core:
                 answer = self.memory_history_text(payload)
             saved = self.state.add_message("assistant", answer,
                                            self.active_id)
+            speak_flag, audio_b64 = await self._reply_audio_payload(answer)
             await self.broadcast({"type": "state", "state": "speaking"})
             await self.broadcast({"type": "reply", "message": saved,
                                   "model": None,
                                   "provider": self.active_id,
                                   "voice": self.active_voice_id,
-                                  "speak": self.active_voice_id != "none"})
+                                  "speak": speak_flag})
+            if audio_b64:
+                await self.broadcast({"type": "audio", "format": "wav",
+                                      "sample_rate": 22050, "data": audio_b64})
             await self.broadcast({"type": "state", "state": "idle"})
             return
         await self.broadcast({"type": "state", "state": "thinking"})
@@ -942,11 +1024,15 @@ class Core:
             await self.broadcast({"type": "state", "state": "idle"})
             return
         saved = self.state.add_message("assistant", reply.text, reply.provider)
+        speak_flag, audio_b64 = await self._reply_audio_payload(reply.text)
         await self.broadcast({"type": "state", "state": "speaking"})
         await self.broadcast({"type": "reply", "message": saved,
                               "model": reply.model, "provider": reply.provider,
                               "voice": self.active_voice_id,
-                              "speak": self.active_voice_id != "none"})
+                              "speak": speak_flag})
+        if audio_b64:
+            await self.broadcast({"type": "audio", "format": "wav",
+                                  "sample_rate": 22050, "data": audio_b64})
         await self.broadcast({"type": "state", "state": "idle"})
 
     async def warm_provider_statuses(self) -> None:
@@ -1001,6 +1087,17 @@ class Core:
                     await ws.send(json.dumps({"type": "voice",
                                                "voice": res.get("voice", self.voice_statuses()),
                                                "error": res.get("error")}, ensure_ascii=False))
+                elif kind == "voice-preview":
+                    # «Прослушать голос»: синтезируем тестовую фразу текущим
+                    # голосом/конфигом из формы и возвращаем аудио или ошибку.
+                    text = (data.get("text") or "").strip() or \
+                        "Проверка голоса. Так звучит выбранное имя."
+                    result = await asyncio.to_thread(
+                        self._preview_synth,
+                        data.get("provider") or "",
+                        data.get("config") or {},
+                        text)
+                    await ws.send(json.dumps(result, ensure_ascii=False))
                 elif kind == "probe-voice":
                     await ws.send(json.dumps({"type": "voice",
                                                "voice": self.voice_statuses()}, ensure_ascii=False))

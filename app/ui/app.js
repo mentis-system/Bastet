@@ -37,9 +37,19 @@ const els = {
   voiceConfigCard: $("#voiceConfigCard"),
   voiceConfigForm: $("#voiceConfigForm"),
   probeVoiceBtn: $("#probeVoiceBtn"),
+  previewVoiceBtn: $("#previewVoiceBtn"),
+  piperDirInput: $("#cfgPiperDir"),
+  piperVoiceSelectEl: $("#cfgPiperVoice"),
+  voiceConfigError: $("#voiceConfigError"),
+  voiceConfigOk: $("#voiceConfigOk"),
   voiceTestMicBtn: $("#voiceTestMicBtn"),
   voiceTestSpeakBtn: $("#voiceTestSpeakBtn"),
   voiceTestStatus: $("#voiceTestStatus"),
+  earsTestMicBtn: $("#earsTestMicBtn"),
+  earsTestSpeakBtn: $("#earsTestSpeakBtn"),
+  earsTestStatus: $("#earsTestStatus"),
+  piperVoiceSelect: $("#cfgPiperVoice"),
+  piperVoiceNote: $("#cfgPiperVoiceNote"),
   calGrid: $("#calGrid"),
   calMonthTitle: $("#calMonthTitle"),
   calPrevBtn: $("#calPrevBtn"),
@@ -206,6 +216,7 @@ let byokPresetId = "custom";
 let byokSavedUrl = "";
 let byokSavedModel = "";
 let voiceState = null; // {ears:[], voices:[], active_ears, active_voice}
+let piperVoiceModels = []; // available Piper .onnx voice names from configured dir
 let speakEnabled = true;
 let listening = false;
 let recognition = null;
@@ -369,8 +380,10 @@ function speak(text) {
   if (!("speechSynthesis" in window)) return;
   const activeProvider = voiceState && voiceState.active_voice;
   if (activeProvider === "none") return;
-  // Piper/offline voices are synthesized server-side in the desktop shell;
-  // in the Web UI the browser voice speaks until Piper WAV arrives.
+  // The server decides who speaks via the reply "speak" flag: speak=false when
+  // server-side audio (Piper/pyttsx3) is on the way, speak=true for the browser
+  // voice OR as a fallback when server synthesis is unavailable. So here we
+  // simply run the browser synthesizer when asked to.
   window.speechSynthesis.cancel();
   const clean = String(text).replace(/[#*_`>]/g, "").slice(0, 600);
   const utter = new SpeechSynthesisUtterance(clean);
@@ -448,6 +461,67 @@ function renderVoiceProviders(vs) {
     "Слух: " + (earsActive ? (EARS_META[earsActive.id]?.title || earsActive.id) : "—") +
     " · Голос: " + (voiceActive ? (VOICE_META[voiceActive.id]?.title || voiceActive.id) : "—");
   updateSpeakUI();
+
+  // Populate Piper voice dropdown from available models
+  const piper = (vs.voices || []).find((p) => p.id === "piper");
+  if (piper && piper.models && piper.models.length) {
+    piperVoiceModels = piper.models;
+    const sel = els.piperVoiceSelect;
+    const note = els.piperVoiceNote;
+    if (sel) {
+      const keep = sel.value;
+      sel.innerHTML = "";
+      piper.models.forEach((name) => {
+        const o = document.createElement("option");
+        o.value = name;
+        o.textContent = name;
+        sel.appendChild(o);
+      });
+      // Restore previous choice if still available, else first
+      sel.value = keep && piper.models.includes(keep) ? keep : piper.models[0];
+    }
+    if (note) note.textContent = "Доступные голоса Piper: " + piper.models.join(", ");
+  } else if (piper) {
+    piperVoiceModels = [];
+    const sel = els.piperVoiceSelect;
+    const note = els.piperVoiceNote;
+    if (sel) sel.innerHTML = "";
+    if (note) note.textContent = "Голосов Piper не найдено в указанной папке. Положите .onnx + .onnx.json файлы и нажмите «Проверить ещё раз».";
+  }
+
+  // Подставить сохранённую папку и голос из серверного конфига, чтобы пользователю не вводить пути вручную
+  const pcfg = vs.piper_config || {};
+  if (els.piperDirInput && pcfg.voices_dir) els.piperDirInput.value = pcfg.voices_dir;
+  if (els.piperVoiceSelectEl && pcfg.voice) els.piperVoiceSelectEl.value = pcfg.voice;
+
+  // Populate pyttsx3 voice dropdown from available system voices
+  const pyttsx3 = (vs.voices || []).find((p) => p.id === "pyttsx3");
+  if (pyttsx3 && pyttsx3.models && pyttsx3.models.length) {
+    const sel = els.pyttsx3VoiceSelect;
+    const note = els.pyttsx3VoiceNote;
+    if (sel) {
+      const keep = sel.value;
+      sel.innerHTML = '<option value="">Авто (по умолчанию)</option>';
+      pyttsx3.models.forEach((name) => {
+        const o = document.createElement("option");
+        o.value = name;
+        o.textContent = name;
+        sel.appendChild(o);
+      });
+      // Restore previous choice if still available
+      sel.value = keep && pyttsx3.models.includes(keep) ? keep : "";
+    }
+    if (note) note.textContent = "Доступно системных голосов: " + pyttsx3.models.length;
+  }
+
+  // Populate pyttsx3 config form with saved settings
+  if (pyttsx3) {
+    // Apply current settings to form
+    if (els.pyttsx3Rate) els.pyttsx3Rate.value = 180; // default, could read from config
+    if (els.pyttsx3RateVal) els.pyttsx3RateVal.textContent = "180";
+    if (els.pyttsx3Volume) els.pyttsx3Volume.value = 1.0;
+    if (els.pyttsx3VolumeVal) els.pyttsx3VolumeVal.textContent = "1.0";
+  }
 }
 
 // --- S05 planner helpers ----------------------------------------------------
@@ -1371,6 +1445,11 @@ els.voiceTestSpeakBtn.addEventListener("click", () => {
   speak("Проверка голоса Bastet. Озвучка работает.");
   setMicStatus("Прочитал тестовую фразу.");
 });
+els.earsTestMicBtn.addEventListener("click", toggleListening);
+els.earsTestSpeakBtn.addEventListener("click", () => {
+  speak("Проверка слуха Bastet. Озвучка работает.");
+  setMicStatus("Прочитал тестовую фразу.");
+});
 els.speakToggle.addEventListener("click", () => {
   speakEnabled = !speakEnabled;
   if (!speakEnabled) stopSpeaking();
@@ -1387,20 +1466,82 @@ els.earsConfigForm.addEventListener("submit", (e) => {
   }));
 });
 
+function voiceConfigMsg(text, isError) {
+  if (!els.voiceConfigError || !els.voiceConfigOk) return;
+  els.voiceConfigError.hidden = !isError;
+  els.voiceConfigOk.hidden = isError;
+  if (text) {
+    (isError ? els.voiceConfigError : els.voiceConfigOk).textContent = text;
+    (isError ? els.voiceConfigError : els.voiceConfigOk).hidden = false;
+    // Success messages fade away; errors stay visible so the owner has time
+    // to read why synthesis failed (e.g. missing piper-tts or model files).
+    if (!isError) {
+      setTimeout(() => {
+        els.voiceConfigError.hidden = true;
+        els.voiceConfigOk.hidden = true;
+      }, 3000);
+    }
+  }
+}
+
+function sendVoiceSelect(config) {
+  if (!wsOpen()) {
+    voiceConfigMsg("Нет связи с ядром — настройки не отправлены.", true);
+    return false;
+  }
+  ws.send(JSON.stringify({
+    type: "voice-select", kind: "voice", provider: "piper",
+    config: config || {},
+  }));
+  return true;
+}
+
 els.voiceConfigForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (wsOpen()) ws.send(JSON.stringify({
-    type: "voice-select", kind: "voice", provider: "piper",
-    config: {
-      piper_voices_dir: document.getElementById("cfgPiperDir").value.trim(),
-      piper_voice: document.getElementById("cfgPiperVoice").value.trim(),
-    },
-  }));
+  const dir = (els.piperDirInput && els.piperDirInput.value) || document.getElementById("cfgPiperDir").value;
+  const voice = (els.piperVoiceSelectEl && els.piperVoiceSelectEl.value) || document.getElementById("cfgPiperVoice").value;
+  voiceConfigMsg("", false);
+  if (sendVoiceSelect({
+    piper_voices_dir: String(dir).trim(),
+    piper_voice: String(voice).trim(),
+  })) {
+    voiceConfigMsg("Настройки Piper сохранены.", false);
+  }
 });
 
 els.probeVoiceBtn.addEventListener("click", () => {
-  if (wsOpen()) ws.send(JSON.stringify({ type: "probe-voice" }));
+  const dir = (els.piperDirInput && els.piperDirInput.value) || document.getElementById("cfgPiperDir").value;
+  const voice = (els.piperVoiceSelectEl && els.piperVoiceSelectEl.value) || document.getElementById("cfgPiperVoice").value;
+  voiceConfigMsg("", false);
+  if (sendVoiceSelect({
+    piper_voices_dir: String(dir).trim(),
+    piper_voice: String(voice).trim(),
+  })) {
+    voiceConfigMsg("Проверяю папку с голосами Piper…", false);
+  }
 });
+
+// «Прослушать голос»: синтезируем тестовую фразу на сервере текущим Piper-
+// голосом из формы и проигрываем присланный WAV (или показываем ошибку).
+if (els.previewVoiceBtn) {
+  els.previewVoiceBtn.addEventListener("click", () => {
+    const dir = (els.piperDirInput && els.piperDirInput.value) || document.getElementById("cfgPiperDir").value;
+    const voice = (els.piperVoiceSelectEl && els.piperVoiceSelectEl.value) || document.getElementById("cfgPiperVoice").value;
+    if (!wsOpen()) {
+      voiceConfigMsg("Нет связи с ядром — предпрослушивание недоступно.", true);
+      return;
+    }
+    voiceConfigMsg("Синтезирую образец голоса…", false);
+    ws.send(JSON.stringify({
+      type: "voice-preview",
+      provider: "piper",
+      config: {
+        piper_voices_dir: String(dir).trim(),
+        piper_voice: String(voice).trim(),
+      },
+    }));
+  });
+}
 
 if (els.bvForm) {
   ["bvRate", "bvPitch", "bvVolume"].forEach((id) => {
@@ -1589,6 +1730,8 @@ function handleServerMessage(data) {
       break;
     case "reply":
       addMessage({ ...data.message, model: data.model });
+      // speak=false only when server-side audio is actually being sent;
+      // otherwise (browser voice OR server-synth fallback) speak=true.
       if (data.speak !== false) speak(data.message.text);
       break;
     case "interrupted":
@@ -1598,6 +1741,27 @@ function handleServerMessage(data) {
     case "voice":
       renderVoiceProviders(data.voice);
       break;
+    case "audio": {
+      const b64 = data.data || "";
+      if (!b64) break;
+      const audio = new Audio("data:audio/wav;base64," + b64);
+      audio.onplaying = () => { speakingNow = true; updateSpeakUI(); };
+      audio.onended = audio.onerror = () => { speakingNow = false; updateSpeakUI(); };
+      audio.play().catch(() => { speakingNow = false; updateSpeakUI(); });
+      break;
+    }
+    case "voice-preview": {
+      if (data.ok) {
+        const audio = new Audio("data:audio/wav;base64," + (data.data || ""));
+        audio.play().catch(() => {
+          voiceConfigMsg("Не удалось проиграть образец в этом браузере.", true);
+        });
+        voiceConfigMsg("Воспроизвожу образец выбранного голоса…", false);
+      } else {
+        voiceConfigMsg(data.error || "Не удалось синтезировать образец голоса.", true);
+      }
+      break;
+    }
     case "planner":
       renderPlanner(data);
       els.eventStatus.textContent = "";

@@ -71,7 +71,7 @@
       <span class="nav-group-title">Настройки</span>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Персонажи">Персонажи</button>
       <button type="button" class="nav-item" data-view="brain">Мозг</button>
-      <button type="button" class="nav-item" data-view="voice">Слух</button>
+      <button type="button" class="nav-item" data-view="ears">Слух</button>
       <button type="button" class="nav-item" data-view="voice">Голос</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Звук и поведение">Звук и поведение</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Оформление">Оформление</button>
@@ -176,10 +176,9 @@
       </div>
     </section>
 
-    <!-- S05 voice & hearing (ears/TTS providers, barge-in) -->
-    <section class="view" id="view-voice" aria-label="Голос и слух">
-      <p class="view-lead">Слух и голос — сменные модули. Браузерный контур (Web Speech) работает уже сейчас;
-      офлайн Vosk и Piper подключаются своими моделями, когда поставите их сами.</p>
+    <!-- S05 ears (hearing/STT providers) -->
+    <section class="view" id="view-ears" aria-label="Слух">
+      <p class="view-lead">Слух — сменные модули распознавания речи. Браузерный контур (Web Speech) работает уже сейчас; офлайн Vosk подключается своей моделью, когда поставите их сами.</p>
 
       <h2 class="subhead">Слух (распознавание речи)</h2>
       <div class="provider-grid" id="earsGrid">
@@ -199,6 +198,21 @@
         </form>
       </div>
 
+      <div class="card voice-test-card">
+        <h3 class="card-title">Проверка голосового контура</h3>
+        <p class="muted">Микрофон пробуется в браузере: нажмите, разрешите доступ и скажите фразу — распознанный текст уйдёт помощнику (перебивание ответа работает: во время озвучки можно снова нажать микрофон).</p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="earsTestMicBtn">🎙 Диктовать</button>
+          <button type="button" class="btn btn-ghost" id="earsTestSpeakBtn">🔊 Прочитать тест</button>
+        </div>
+        <p class="mic-status muted" id="earsTestStatus" role="status"></p>
+      </div>
+    </section>
+
+    <!-- S05 voice (TTS providers) -->
+    <section class="view" id="view-voice" aria-label="Голос">
+      <p class="view-lead">Голос — сменные модули синтеза речи. Браузерный контур (Web Speech) работает уже сейчас; офлайн Piper и pyttsx3 подключаются своими моделями, когда поставите их сами.</p>
+
       <h2 class="subhead">Голос (синтез речи)</h2>
       <div class="provider-grid" id="voiceGrid">
         <p class="muted">Загрузка голосов…</p>
@@ -211,12 +225,42 @@
             <input id="cfgPiperDir" type="text" placeholder="C:\\models\\piper">
             <p class="muted">Файлы вида &lt;имя&gt;.onnx + &lt;имя&gt;.onnx.json (свои или открытые голоса, лицензия чистая).</p>
             <label for="cfgPiperVoice">Голос по умолчанию</label>
-            <input id="cfgPiperVoice" type="text" placeholder="имя файла без расширения (пусто — первый найденный)">
+            <select id="cfgPiperVoice">
+              <option value="">Авто (первый найденный)</option>
+            </select>
+            <p class="muted" id="cfgPiperVoiceNote"></p>
           </div>
           <div class="actions">
             <button type="submit" class="btn btn-primary">Сохранить путь</button>
             <button type="button" class="btn btn-ghost" id="probeVoiceBtn">Проверить ещё раз</button>
+            <button type="button" class="btn btn-ghost" id="previewVoiceBtn">Прослушать голос</button>
           </div>
+          <p class="form-error" id="voiceConfigError" role="alert" hidden></p>
+          <p class="form-ok" id="voiceConfigOk" role="status" hidden></p>
+        </form>
+      </div>
+
+      <div class="card config-card" id="pyttsx3ConfigCard" hidden>
+        <h3 class="card-title" id="pyttsx3ConfigTitle">Голос pyttsx3 (Windows SAPI)</h3>
+        <form id="pyttsx3ConfigForm">
+          <div class="field">
+            <label for="cfgPyttsx3Voice">Системный голос</label>
+            <select id="cfgPyttsx3Voice">
+              <option value="">Авто (по умолчанию)</option>
+            </select>
+            <p class="muted" id="pyttsx3VoiceNote">Доступны все голоса SAPI/eSpeak, установленные в системе.</p>
+            <label for="cfgPyttsx3Rate">Скорость речи: <span id="cfgPyttsx3RateVal">180</span></label>
+            <input id="cfgPyttsx3Rate" type="range" min="100" max="300" step="10" value="180">
+            <label for="cfgPyttsx3Volume">Громкость: <span id="cfgPyttsx3VolumeVal">1.0</span></label>
+            <input id="cfgPyttsx3Volume" type="range" min="0.1" max="1" step="0.1" value="1.0">
+            <label for="cfgPyttsx3Phrase">Фраза для проверки</label>
+            <input id="cfgPyttsx3Phrase" type="text" placeholder="Bastet на связи. Проверка голоса." value="Bastet на связи. Проверка голоса.">
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Сохранить настройки</button>
+            <button type="button" class="btn btn-ghost" id="pyttsx3TestBtn">Прочитать фразу</button>
+          </div>
+          <p class="muted" id="pyttsx3Status" role="status"></p>
         </form>
       </div>
 

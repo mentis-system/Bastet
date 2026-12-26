@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -133,7 +134,7 @@ class BrowserVoice(VoiceProvider):
 
     def status(self) -> VoiceStatus:
         return VoiceStatus(id=self.id, kind=self.kind, state="connected",
-                           detail="Синтез речи в браузере (Web Speech): голоса системы; офлайн Piper — серверный путь")
+                           detail="Синтез системными голосами браузера (Web Speech): работает в Web UI; офлайн pyttsx3/Piper — серверный путь")
 
 
 class PiperVoice(VoiceProvider):
@@ -153,17 +154,34 @@ class PiperVoice(VoiceProvider):
         d = Path(self.voices_dir)
         if not d.is_dir():
             return []
-        return sorted(d.glob("*.onnx"))
+        # A Piper voice is only usable with BOTH the model and its config
+        # sidecar (<name>.onnx + <name>.onnx.json). Listing half-installed
+        # voices makes the UI offer selections that fail at synthesis time,
+        # so we only surface complete pairs here.
+        return sorted(f for f in d.glob("*.onnx")
+                      if Path(str(f) + ".json").is_file())
 
     def _target(self) -> Path | None:
         files = self._voice_files()
         if self.voice_name:
             want = Path(self.voices_dir) / (self.voice_name + ".onnx")
-            return want if want.is_file() else None
+            if want.is_file() and Path(str(want) + ".json").is_file():
+                return want
+            # The configured voice is incomplete (missing .onnx.json) — fall
+            # back to the first fully-installed voice so TTS keeps working
+            # instead of going silent.
+            return files[0] if files else None
         return files[0] if files else None
 
     def status(self) -> VoiceStatus:
-        if importlib.util.find_spec("piper") is None and shutil.which("piper") is None:
+        # Check for piper-tts Python package OR piper binary in PATH OR known local binary
+        piper_exe = shutil.which("piper")
+        if piper_exe is None:
+            # Check known local installation
+            local_piper = Path("C:/Bastet_comercia/models/bin/piper/piper.exe")
+            if local_piper.exists():
+                piper_exe = str(local_piper)
+        if importlib.util.find_spec("piper") is None and piper_exe is None:
             return VoiceStatus(id=self.id, kind=self.kind, state="not-configured",
                                detail="Пайпер не установлен: pip install piper-tts или бинарь piper в PATH")
         files = self._voice_files()
@@ -189,12 +207,19 @@ class PiperVoice(VoiceProvider):
             voice = _PiperVoice.load(str(target), config_path=str(target) + ".json")
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wf:
-                voice.synthesize(text, wf)
+                # piper-tts 1.9+: synthesize_wav writes a valid WAV (sets
+                # channels/rate via set_wav_format). synthesize() returns an
+                # AudioChunk generator and does NOT accept a wave file.
+                voice.synthesize_wav(text, wf)
             return buf.getvalue()
         except Exception:
             pass
-        # binary fallback: piper.exe on PATH, JSON in -> WAV out
+        # binary fallback: piper.exe on PATH or known local binary, JSON in -> WAV out
         exe = shutil.which("piper")
+        if exe is None:
+            local_piper = Path("C:/Bastet_comercia/models/bin/piper/piper.exe")
+            if local_piper.exists():
+                exe = str(local_piper)
         if exe:
             import subprocess
 
@@ -205,6 +230,84 @@ class PiperVoice(VoiceProvider):
             if proc.returncode == 0:
                 return proc.stdout
         return b""
+
+
+class Pyttsx3Voice(VoiceProvider):
+    """Windows SAPI / eSpeak TTS via pyttsx3. Works out of the box on Windows."""
+
+    id = "pyttsx3"
+    kind = "voice"
+
+    def __init__(self, voice_id: str = "", rate: int = 180, volume: float = 1.0) -> None:
+        self.voice_id = voice_id
+        self.rate = rate
+        self.volume = volume
+        self._engine = None
+
+    def _get_engine(self):
+        if self._engine is None:
+            import pyttsx3
+            self._engine = pyttsx3.init()
+        return self._engine
+
+    def _get_voices(self):
+        try:
+            engine = self._get_engine()
+            return engine.getProperty("voices")
+        except Exception:
+            return []
+
+    def status(self) -> VoiceStatus:
+        if importlib.util.find_spec("pyttsx3") is None:
+            return VoiceStatus(id=self.id, kind=self.kind, state="not-configured",
+                               detail="Пакет pyttsx3 не установлен: pip install pyttsx3")
+        voices = self._get_voices()
+        if not voices:
+            return VoiceStatus(id=self.id, kind=self.kind, state="connected",
+                               detail="Голосов не найдено (проблема с SAPI/eSpeak)", models=[])
+        names = []
+        for v in voices:
+            name = v.name or v.id
+            lang = getattr(v, "languages", ["?"])[0] if getattr(v, "languages", None) else "?"
+            gender = getattr(v, "gender", "?")
+            names.append(f"{name} [{lang}] ({gender})")
+        detail = f"Доступно системных голосов: {len(names)}"
+        return VoiceStatus(id=self.id, kind=self.kind, state="connected",
+                           detail=detail, models=names)
+
+    def synthesize(self, text: str) -> bytes:
+        if not text.strip():
+            return b""
+        try:
+            import tempfile
+            import os
+            import pyttsx3
+
+            engine = pyttsx3.init()
+            engine.setProperty("rate", self.rate)
+            engine.setProperty("volume", self.volume)
+
+            if self.voice_id:
+                engine.setProperty("voice", self.voice_id)
+
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp_path = tmp.name
+
+            try:
+                engine.save_to_file(text, tmp_path)
+                engine.runAndWait()
+
+                if os.path.exists(tmp_path):
+                    with open(tmp_path, "rb") as f:
+                        return f.read()
+                return b""
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
+        except Exception:
+            return b""
 
 
 def build_voice_providers(cfg: dict) -> tuple[dict, dict, str, str]:
@@ -219,6 +322,9 @@ def build_voice_providers(cfg: dict) -> tuple[dict, dict, str, str]:
         "browser": BrowserVoice(),
         "piper": PiperVoice(voices_dir=cfg.get("piper_voices_dir", ""),
                             voice_name=cfg.get("piper_voice", "")),
+        "pyttsx3": Pyttsx3Voice(voice_id=cfg.get("pyttsx3_voice_id", ""),
+                                 rate=cfg.get("pyttsx3_rate", 180),
+                                 volume=cfg.get("pyttsx3_volume", 1.0)),
         "none": NoneVoice(),
     }
     active_ears = cfg.get("_active_ears", "browser") or "browser"
