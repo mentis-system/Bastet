@@ -260,9 +260,6 @@ let listenStartTs = 0;
 let offlineEars = null;    // {ctx, node, src, stream}
 let offlineActive = false;
 let offlineInfo = null;    // снимок ядра: {available, error, model}
-let lastReplyText = "";    // текст последнего ответа (для эхо-фильтра ядра)
-let lastPlaybackBarged = false; // ответ прервали голосом — окно не открывать
-let currentAudio = null;   // текущий серверный аудиосегмент (для перебивания)
 
 // --- LAN-режим: код доступа для телефона --------------------------------
 // Код приходит в ссылке (?token=...), хранится в sessionStorage и
@@ -417,25 +414,6 @@ function applyBrowserVoiceFormValues() {
   fillBrowserVoices();
 }
 
-// Чистит markdown и служебные знаки, чтобы браузерный голос не читал
-// «звёздочки», «косые черты» и решётки (зеркало серверной _clean_for_speech).
-function cleanForSpeech(text) {
-  let t = String(text || "");
-  t = t.replace(/```[\s\S]*?```/g, " … ");
-  t = t.replace(/`([^`]*)`/g, "$1");
-  t = t.replace(/\*\*([^*]*)\*\*/g, "$1");
-  t = t.replace(/\*([^*]*)\*/g, "$1");
-  t = t.replace(/_{1,3}([^_]*)_{1,3}/g, "$1");
-  t = t.replace(/^#{1,6}\s*/gm, "");
-  t = t.replace(/^\s*[-•]\s*/gm, "");
-  t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-  t = t.split("|").join(" ");
-  t = t.split("/").join(" ");
-  t = t.replace(/\s*—\s*/g, ", ");
-  t = t.replace(/[ \t]{2,}/g, " ");
-  return t.trim();
-}
-
 function speak(text) {
   if (!speakEnabled || !text) return;
   if (!("speechSynthesis" in window)) return;
@@ -446,7 +424,7 @@ function speak(text) {
   // voice OR as a fallback when server synthesis is unavailable. So here we
   // simply run the browser synthesizer when asked to.
   window.speechSynthesis.cancel();
-  const clean = cleanForSpeech(text).slice(0, 600);
+  const clean = String(text).replace(/[#*_`>]/g, "").slice(0, 600);
   const utter = new SpeechSynthesisUtterance(clean);
   const s = browserVoiceSettings;
   utter.lang = s.lang || "ru-RU";
@@ -457,13 +435,13 @@ function speak(text) {
     const v = (browserVoices || []).find((x) => x.name === s.voiceName);
     if (v) utter.voice = v;
   }
-  utter.onstart = () => {
-    speakingNow = true;
+  utter.onstart = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); };
+  utter.onend = utter.onerror = () => {
+    speakingNow = false;
     updateSpeakUI();
-    pauseWakeForSpeech();
-    sendSpeaking(true, text);
+    resumeWakeAfterSpeech();
+    sendDialogOpen();
   };
-  utter.onend = utter.onerror = () => { finishSpeechPlayback(); };
   window.speechSynthesis.speak(utter);
 }
 
@@ -2230,8 +2208,6 @@ function handleServerMessage(data) {
       break;
     case "reply":
       addMessage({ ...data.message, model: data.model });
-      lastReplyText = data.message.text || "";
-      lastPlaybackBarged = false; // новый ответ — флаг перебивания сброшен
       // speak=false only when server-side audio is actually being sent;
       // otherwise (browser voice OR server-synth fallback) speak=true.
       if (data.speak !== false) speak(data.message.text);
@@ -2251,14 +2227,13 @@ function handleServerMessage(data) {
       const b64 = data.data || "";
       if (!b64) break;
       const audio = new Audio("data:audio/wav;base64," + b64);
-      currentAudio = audio;
-      audio.onplaying = () => {
-        speakingNow = true;
+      audio.onplaying = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); };
+      audio.onended = audio.onerror = () => {
+        speakingNow = false;
         updateSpeakUI();
-        pauseWakeForSpeech();
-        sendSpeaking(true, lastReplyText);
+        resumeWakeAfterSpeech();
+        sendDialogOpen();
       };
-      audio.onended = audio.onerror = () => { finishSpeechPlayback(); };
       audio.play().catch(() => { speakingNow = false; updateSpeakUI(); });
       break;
     }
@@ -2419,25 +2394,6 @@ function handleServerMessage(data) {
         }
       } else if (ev === "dialog_timeout") {
         if (offlineActive) updateOfflineEarsUi("Жду имя «Бастет»…");
-      } else if (ev === "barge") {
-        // Владелец перебил её голосом: замолчать; после «стоп» диалоговое
-        // окно не открывать (её уже слушают в режиме ожидания имени).
-        lastPlaybackBarged = true;
-        if (currentAudio) {
-          try { currentAudio.pause(); } catch (_) {}
-          currentAudio = null;
-        }
-        stopSpeaking();
-        speakingNow = false;
-        updateSpeakUI();
-        sendSpeaking(false);
-        if ((data.kind || "") === "stop") {
-          updateOfflineEarsUi("Остановилась. Жду имя «Бастет»…");
-        } else {
-          updateOfflineEarsUi("Перебита — слушаю…");
-        }
-      } else if (ev === "echo") {
-        // Эхо её собственного голоса — тихо игнорируем.
       } else if (ev === "error") {
         cleanupOfflineEars();
         updateOfflineEarsUi(data.text || "Ошибка офлайн-слуха.");
@@ -2996,34 +2952,10 @@ function sendDialogOpen() {
   }
 }
 
-// Фаза озвучки для ядра: пока Бастет говорит, она слушает перебивания
-// (эхо-фильтр по тексту читаемого ответа — на стороне ядра).
-function sendSpeaking(speaking, text) {
-  if (offlineActive && wsOpen()) {
-    ws.send(JSON.stringify({ type: "offline-speaking", speaking: !!speaking,
-                             text: text || "" }));
-  }
-}
-
-// Озвучка закончилась (или остановлена): снять фазы, открыть диалоговое
-// окно — но только если её не оборвали голосом (перебивание).
-function finishSpeechPlayback() {
-  speakingNow = false;
-  updateSpeakUI();
-  resumeWakeAfterSpeech();
-  sendSpeaking(false);
-  if (!lastPlaybackBarged) sendDialogOpen();
-  lastPlaybackBarged = false;
-  currentAudio = null;
-}
-
 function cleanupOfflineEars() {
   const o = offlineEars;
   offlineEars = null;
   offlineActive = false;
-  // Индикатор «всегда на слуху» гаснем вместе со слухом.
-  els.micBtn.classList.remove("is-listening");
-  els.micBtn.setAttribute("aria-pressed", "false");
   if (o) {
     try { o.node.port.postMessage({ type: "stop" }); } catch (_) {}
     try { o.src.disconnect(); } catch (_) {}
@@ -3066,17 +2998,13 @@ async function startOfflineEars() {
   const src = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, "pcm-capture");
   node.port.onmessage = (e) => {
-    // Звук идёт и во время её речи: браузерное эхоподавление (echoCancellation)
-    // гасит её собственный голос, а ядро дополнительно фильтрует эхо по тексту
-    // читаемого ответа. Микрофон остаётся живым — перебивание работает.
+    // Пока Бастет говорит — не отправляем звук: она не должна слышать себя.
+    if (speakingNow) return;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(e.data);
   };
   src.connect(node);
   offlineEars = { ctx, node, src, stream };
   offlineActive = true;
-  // Индикатор: она всегда на слуху — кнопка микрофона горит красным.
-  els.micBtn.classList.add("is-listening");
-  els.micBtn.setAttribute("aria-pressed", "true");
   // Браузерный слушатель имени уступает место ядру: один потребитель микрофона.
   if (wakeListening) stopWakeListener();
   ws.send(JSON.stringify({ type: "offline-start" }));

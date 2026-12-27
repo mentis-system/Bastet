@@ -39,17 +39,6 @@ QUEUE_LIMIT = 200           # защита от раздувания очере�
 _TICK = object()
 _STOP = object()
 
-# Слова для сравнения «услышанное vs читаемый ответ» (эхо-фильтр) и
-# команды остановки озвучки.
-_SPEECH_WORD_RE = re.compile(r"[а-яa-zё0-9]{3,}")
-STOP_RE = re.compile(r"\b(стоп|хватит|молчи|замолчи|тише|достаточно)\b",
-                     re.IGNORECASE)
-
-
-def _speech_words(text: str) -> set:
-    """Значимые слова фразы (короче 3 символов отбрасываем — шум)."""
-    return set(_SPEECH_WORD_RE.findall((text or "").lower()))
-
 
 def vosk_available() -> tuple[bool, str]:
     """Есть ли пакет vosk в этом Python. Честный ответ, без магии."""
@@ -117,10 +106,6 @@ class OfflineEarsSession:
         self._in_speech = False
         self._stopped = False
         self._thread: threading.Thread | None = None
-        # Фаза «Бастет говорит ответом»: клиент включил озвучку. Слушаем,
-        # но речью владельца считаем только перебивание (эхо-фильтр ниже).
-        self._speaking = False
-        self._spoken_words: set = set()
 
     def start(self) -> None:
         if self._rec_factory is not None:
@@ -141,21 +126,6 @@ class OfflineEarsSession:
         self._deadline = time.time() + self._dialog_timeout
         self._emit({"type": "offline-ear", "event": "dialog_open",
                     "seconds": int(self._dialog_timeout)})
-
-    def set_speaking(self, spoken_text: str = "") -> None:
-        """Клиент начал озвучивать ответ: фаза перебивания.
-
-        Стриминг звука НЕ глушим (браузерное эхоподавление работает), но
-        фраза владельца отличается от читаемого текста — это перебивание,
-        а не эхо собственного голоса.
-        """
-        self._speaking = True
-        self._spoken_words = _speech_words(spoken_text)
-
-    def clear_speaking(self) -> None:
-        """Озвучка закончилась (или остановлена перебиванием)."""
-        self._speaking = False
-        self._spoken_words = set()
 
     def feed(self, pcm: bytes) -> None:
         if not self._stopped and self._rec is not None:
@@ -202,14 +172,7 @@ class OfflineEarsSession:
             except ValueError:
                 pass
             if text:
-                if self._speaking:
-                    self._handle_speaking_utterance(text)
-                else:
-                    self._handle_utterance(text)
-            return
-        if self._speaking:
-            # Пока читаем ответ — промежуточные не показываем (это в основном
-            # эхо собственного голоса), ждём конец фразы = перебивание.
+                self._handle_utterance(text)
             return
         try:
             partial = json.loads(self._rec.PartialResult() or "{}").get("partial", "")
@@ -253,44 +216,6 @@ class OfflineEarsSession:
             # Новое окно откроется, когда клиент доскажет ответ
             # (offline-dialog-open), — иначе не «зовём» её дважды.
             self._state = "idle"
-
-    def _handle_speaking_utterance(self, text: str) -> None:
-        """Фраза, услышанная ПОКА Бастет говорит ответом.
-
-        Три исхода: это эхо её собственного голоса (совпала со словами
-        читаемого ответа) — игнор; «стоп/хватит/молчи» — остановить
-        озвучку; иначе — перебивание: остановить её и обработать фразу
-        как новую команду (с именем или без).
-        """
-        words = _speech_words(text)
-        is_wake, after = wake_extract(text)
-        # Короткие обрывки (<3 значимых слов) без stop/wake — эхо/шум.
-        if len(words) < 3 and not (STOP_RE.search(text) or is_wake):
-            return
-        if len(words) >= 3 and self._spoken_words:
-            overlap = len(words & self._spoken_words) / len(words)
-            if overlap >= 0.6:
-                # Почти те же слова, что сейчас читаются вслух — это она сама.
-                self._emit({"type": "offline-ear", "event": "echo",
-                            "text": text})
-                return
-        if STOP_RE.search(text) and not is_wake:
-            # «Стоп» — просто замолчать, командой не считаем.
-            self._speaking = False
-            self._state = "idle"
-            self._emit({"type": "offline-ear", "event": "barge",
-                        "kind": "stop", "text": text})
-            return
-        self._speaking = False
-        self._emit({"type": "offline-ear", "event": "barge",
-                    "kind": "speech", "text": text})
-        if is_wake and len(after) >= 2:
-            self._deliver(after)
-        elif not is_wake:
-            self._deliver(text)
-        else:
-            self._state = "command"
-            self._deadline = time.time() + self._command_timeout
 
     def _deliver(self, text: str) -> None:
         self._emit({"type": "offline-ear", "event": "command", "text": text})

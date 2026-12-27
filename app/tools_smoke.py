@@ -332,48 +332,6 @@ async def main() -> int:
                 sess.stop()
                 print("10b. Диалоговое окно: state-машина: OK", flush=True)
 
-                # --- 10c. Перебивание: эхо-фильтр + стоп/речь ----------------
-                events3 = []
-                cmds3 = []
-                sess3 = OfflineEarsSession(
-                    None, events3.append, cmds3.append,
-                    rec_factory=lambda: _FakeRec([
-                        (True, "бастет"), (True, "что там"),
-                        (True, "погода в москве сегодня теплая"),
-                        (True, "стоп"), (True, "бастет"),
-                        (True, "а теперь вот это"),
-                        (True, "а вот новый вопрос")]),
-                    command_timeout=0.3, dialog_timeout=0.3)
-                sess3.start()
-                chunk3 = b"\x01\x02" * 100
-
-                sess3.feed(chunk3)
-                _wait(lambda: any(e.get("event") == "wake" for e in events3))
-                sess3.feed(chunk3)
-                _wait(lambda: len(cmds3) == 1)
-                sess3.set_speaking("погода в москве сегодня теплая")
-                sess3.feed(chunk3)  # её собственный голос = эхо
-                _wait(lambda: any(e.get("event") == "echo" for e in events3))
-                sess3.feed(chunk3)  # «стоп» → остановка озвучки
-                _wait(lambda: any(e.get("event") == "barge"
-                                  and e.get("kind") == "stop"
-                                  for e in events3))
-                sess3.feed(chunk3)  # имя снова
-                _wait(lambda: sum(1 for e in events3
-                                  if e.get("event") == "wake") == 2)
-                sess3.feed(chunk3)  # команда после имени
-                _wait(lambda: len(cmds3) == 2)
-                assert cmds3[-1] == "а теперь вот это", cmds3
-                sess3.set_speaking("простой текст про погоду")
-                sess3.feed(chunk3)  # новый вопрос перебивает голосом
-                _wait(lambda: len(cmds3) == 3)
-                _wait(lambda: any(e.get("event") == "barge"
-                                  and e.get("kind") == "speech"
-                                  for e in events3))
-                assert cmds3[-1] == "а вот новый вопрос", cmds3
-                sess3.stop()
-                print("10c. Перебивание: эхо-фильтр + стоп/речь: OK", flush=True)
-
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())
