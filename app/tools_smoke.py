@@ -273,6 +273,65 @@ async def main() -> int:
                 assert reply.get("message"), reply
                 print("10. офлайн-слух: честная ошибка + wake_extract: OK", flush=True)
 
+                # --- 10b. Диалоговое окно: state-машина на фейковом Vosk ---
+                import time as _time
+                from core.offline_ears import OfflineEarsSession
+
+                class _FakeRec:
+                    """Сценарий распознавания: (is_final, текст) на кадр."""
+                    def __init__(self, script):
+                        self.script = script
+                        self.pos = 0
+
+                    def AcceptWaveform(self, chunk):
+                        if self.pos < len(self.script):
+                            return bool(self.script[self.pos][0])
+                        return False
+
+                    def Result(self):
+                        item = self.script[self.pos]
+                        self.pos += 1
+                        return json.dumps({"text": item[1]})
+
+                    def PartialResult(self):
+                        return json.dumps({"partial": ""})
+
+                events = []
+                cmds = []
+                sess = OfflineEarsSession(
+                    None, events.append, cmds.append,
+                    rec_factory=lambda: _FakeRec([
+                        (True, "бастет"), (True, "что там"),
+                        (True, "а ещё вопрос")]),
+                    command_timeout=0.3, dialog_timeout=0.3)
+                sess.start()
+                chunk = b"\x01\x02" * 100  # пик > порога тишины
+
+                def _wait(pred, tries=100):
+                    for _ in range(tries):
+                        if pred():
+                            return
+                        _time.sleep(0.05)
+                    raise AssertionError("condition not reached: "
+                                         + repr(events[-5:]) + repr(cmds))
+
+                sess.feed(chunk)  # имя → wake, фаза команды
+                _wait(lambda: any(e.get("event") == "wake" for e in events))
+                sess.feed(chunk)  # команда без имени
+                _wait(lambda: len(cmds) == 1)
+                assert cmds[0] == "что там", cmds
+                sess.open_dialogue()  # окно после ответа
+                _wait(lambda: any(e.get("event") == "dialog_open"
+                                  for e in events))
+                sess.feed(chunk)  # следующий вопрос — без имени, в окне
+                _wait(lambda: len(cmds) == 2)
+                assert cmds[1] == "а ещё вопрос", cmds
+                sess.open_dialogue()  # окно, в которое никто не говорит
+                _wait(lambda: any(e.get("event") == "dialog_timeout"
+                                  for e in events))
+                sess.stop()
+                print("10b. Диалоговое окно: state-машина: OK", flush=True)
+
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())

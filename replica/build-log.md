@@ -239,3 +239,21 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   available=True with the real model path, offline-start → ready (real
   model load), silence frames absorbed, offline-stop → stopped, server
   healthy afterwards. Mic path itself is owner-tested (live checklist).
+- DIALOGUE WINDOW after the answer (owner: «one question-one answer is not
+  enough, I want a conversation; check what timing others use») · 2026-12-27 ·
+  done · Industry reference from knowledge: Google Assistant ~5–8 s and
+  Alexa ~8 s follow-up context, Siri continuous-conversation ~30 s+ until
+  «stop», ChatGPT Voice fully continuous. Chosen default: 30 s (owner asked
+  30–60; 60 doubles the risk of background TV speech being taken as a
+  command), configurable via the `offline_dialog_timeout` setting (3–300 s).
+  OfflineEarsSession gains a third state: idle → command → dialogue. When
+  the client finishes speaking the reply (browser TTS onend, server-audio
+  onended, or immediately when voice is off) it sends `offline-dialog-open`;
+  the session opens a window: any final utterance (with or without the name)
+  becomes the next command, the window extends while speech is heard, and on
+  expiry emits `dialog_timeout` → UI returns to «Жду имя „Бастет“…». Each
+  new answer re-opens the window the same way. rec_factory injection added
+  for tests. Tests: tools_smoke.py scenario 10b (state machine on a fake
+  recognizer: wake → command → dialog_open → follow-up without name →
+  dialog_timeout) 10b PASS, full suite PASS; live probe on .venv312:
+  offline-start → ready → offline-dialog-open → dialog_open(30 s) → stopped.

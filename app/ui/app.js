@@ -440,6 +440,7 @@ function speak(text) {
     speakingNow = false;
     updateSpeakUI();
     resumeWakeAfterSpeech();
+    sendDialogOpen();
   };
   window.speechSynthesis.speak(utter);
 }
@@ -2210,6 +2211,10 @@ function handleServerMessage(data) {
       // speak=false only when server-side audio is actually being sent;
       // otherwise (browser voice OR server-synth fallback) speak=true.
       if (data.speak !== false) speak(data.message.text);
+      // Озвучки не будет (голос выключен) — диалоговое окно открываем сразу.
+      if (data.speak !== false && !speakEnabled && offlineActive) {
+        sendDialogOpen();
+      }
       break;
     case "interrupted":
       stopSpeaking();
@@ -2227,6 +2232,7 @@ function handleServerMessage(data) {
         speakingNow = false;
         updateSpeakUI();
         resumeWakeAfterSpeech();
+        sendDialogOpen();
       };
       audio.play().catch(() => { speakingNow = false; updateSpeakUI(); });
       break;
@@ -2380,6 +2386,13 @@ function handleServerMessage(data) {
       } else if (ev === "command") {
         updateOfflineEarsUi("Команда: «" + (data.text || "") + "»");
       } else if (ev === "timeout") {
+        if (offlineActive) updateOfflineEarsUi("Жду имя «Бастет»…");
+      } else if (ev === "dialog_open") {
+        if (offlineActive) {
+          updateOfflineEarsUi("Отвечаю — слушаю следующий вопрос (" +
+            (data.seconds || 30) + " с, продлевается, пока говоришь)…");
+        }
+      } else if (ev === "dialog_timeout") {
         if (offlineActive) updateOfflineEarsUi("Жду имя «Бастет»…");
       } else if (ev === "error") {
         cleanupOfflineEars();
@@ -2928,6 +2941,14 @@ function updateOfflineEarsUi(statusText) {
   }
   if (els.offlineEarsStatus && statusText !== undefined) {
     els.offlineEarsStatus.textContent = statusText || "";
+  }
+}
+
+// Ответ досказан → ядро открывает диалоговое окно: следующий вопрос
+// прозвучит без имени (30 с по умолчанию, продлевается речью).
+function sendDialogOpen() {
+  if (offlineActive && wsOpen()) {
+    ws.send(JSON.stringify({ type: "offline-dialog-open" }));
   }
 }
 

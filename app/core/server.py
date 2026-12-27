@@ -1394,6 +1394,16 @@ class Core:
                     "model": ""}
         return {"available": True, "error": "", "model": model_dir}
 
+    def _offline_dialog_timeout(self) -> float:
+        """Диалоговое окно после ответа: настройка владельца или 30 с."""
+        try:
+            v = float(self.state.get_setting("offline_dialog_timeout", "") or "")
+            if 3.0 <= v <= 300.0:
+                return v
+        except ValueError:
+            pass
+        return offline_ears.DIALOG_TIMEOUT_SEC
+
     def _resolve_vosk_model(self):
         """(модель, "") или (None, честная ошибка). Грузится один раз."""
         ok, err = offline_ears.vosk_available()
@@ -2243,7 +2253,8 @@ class Core:
                              "text": err}, ensure_ascii=False))
                     else:
                         session = offline_ears.OfflineEarsSession(
-                            model, _emit, _on_command)
+                            model, _emit, _on_command,
+                            dialog_timeout=self._offline_dialog_timeout())
                         try:
                             session.start()
                             offline = session
@@ -2262,6 +2273,11 @@ class Core:
                     await ws.send(json.dumps(
                         {"type": "offline-ear", "event": "stopped"},
                         ensure_ascii=False))
+                elif kind == "offline-dialog-open":
+                    # Клиент доскашал ответ — открываем диалоговое окно:
+                    # следующий вопрос прозвучит без имени.
+                    if offline is not None:
+                        offline.open_dialogue()
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),

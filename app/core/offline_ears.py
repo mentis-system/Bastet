@@ -30,7 +30,10 @@ import time
 # с латинской c) — ловим мягким regex, как в браузерном wake-word.
 WAKE_RE = re.compile(r"(б[аб]с[тд][её][тд]|b[as][sc][te][eh][th])", re.IGNORECASE)
 SILENCE_PEAK = 400          # пик |Int16|; ниже — тишина, не кормим Vosk
-COMMAND_TIMEOUT_SEC = 10.0
+COMMAND_TIMEOUT_SEC = 10.0  # ждём команду после одного имени
+DIALOG_TIMEOUT_SEC = 30.0   # диалоговое окно после ответа (как у Siri:
+                            # 5–8 с у Google/Alexa — мало для разговора,
+                            # 30–60 с — открытое окно; настраивается)
 QUEUE_LIMIT = 200           # защита от раздувания очереди при отставании
 
 _TICK = object()
@@ -85,24 +88,44 @@ class OfflineEarsSession:
     то же; доставляет команду в диалог.
     """
 
-    def __init__(self, model, emit, on_command) -> None:
+    def __init__(self, model, emit, on_command, rec_factory=None,
+                 command_timeout: float = COMMAND_TIMEOUT_SEC,
+                 dialog_timeout: float = DIALOG_TIMEOUT_SEC) -> None:
         self._model = model
         self._emit = emit
         self._on_command = on_command
+        self._rec_factory = rec_factory
+        self._command_timeout = float(command_timeout)
+        self._dialog_timeout = float(dialog_timeout)
         self._queue: queue.Queue = queue.Queue()
         self._rec = None
-        self._state = "idle"          # idle | command
-        self._command_deadline = 0.0
+        # idle (ждём имя) → command (после одного имени ждём команду)
+        # → dialogue (после ответа ждём следующий вопрос без имени).
+        self._state = "idle"
+        self._deadline = 0.0
         self._in_speech = False
         self._stopped = False
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        from vosk import KaldiRecognizer
-        self._rec = KaldiRecognizer(self._model, 16000)
+        if self._rec_factory is not None:
+            self._rec = self._rec_factory()
+        else:
+            from vosk import KaldiRecognizer
+            self._rec = KaldiRecognizer(self._model, 16000)
         self._thread = threading.Thread(target=self._run, daemon=True,
                                         name="offline-ears")
         self._thread.start()
+
+    def open_dialogue(self) -> None:
+        """Открыть диалоговое окно: вызывается, когда клиент закончил
+        произносить ответ — дальше свободная речь = следующий вопрос."""
+        if self._stopped:
+            return
+        self._state = "dialogue"
+        self._deadline = time.time() + self._dialog_timeout
+        self._emit({"type": "offline-ear", "event": "dialog_open",
+                    "seconds": int(self._dialog_timeout)})
 
     def feed(self, pcm: bytes) -> None:
         if not self._stopped and self._rec is not None:
@@ -124,10 +147,13 @@ class OfflineEarsSession:
                 break
             if item is not _TICK:
                 self._process_audio(item)
-            if (self._state == "command"
-                    and time.time() > self._command_deadline):
+            if (self._state in ("command", "dialogue")
+                    and time.time() > self._deadline):
+                was_dialogue = self._state == "dialogue"
                 self._state = "idle"
-                self._emit({"type": "offline-ear", "event": "timeout"})
+                self._emit({"type": "offline-ear",
+                            "event": "dialog_timeout" if was_dialogue
+                            else "timeout"})
 
     def _process_audio(self, chunk: bytes) -> None:
         if not self._in_speech:
@@ -155,7 +181,10 @@ class OfflineEarsSession:
         if partial:
             if self._state == "command":
                 # Владелец ещё говорит — не роняем таймаут команды.
-                self._command_deadline = time.time() + COMMAND_TIMEOUT_SEC
+                self._deadline = time.time() + self._command_timeout
+            elif self._state == "dialogue":
+                # Говорит в диалоговом окне — продлеваем его.
+                self._deadline = time.time() + self._dialog_timeout
             self._emit({"type": "offline-ear", "event": "partial",
                         "text": partial})
 
@@ -173,10 +202,20 @@ class OfflineEarsSession:
                 self._deliver(after)
             else:
                 self._state = "command"
-                self._command_deadline = time.time() + COMMAND_TIMEOUT_SEC
-        else:
+                self._deadline = time.time() + self._command_timeout
+        elif self._state == "command":
             self._state = "idle"
             self._deliver(text)
+        else:  # dialogue — следующий вопрос без имени
+            # Имя внутри окна допустимо («Бастет, а ещё…») — отправляем
+            # фразу после имени; без имени — фразу целиком.
+            if is_wake and len(after) >= 2:
+                self._deliver(after)
+            else:
+                self._deliver(text)
+            # Новое окно откроется, когда клиент доскажет ответ
+            # (offline-dialog-open), — иначе не «зовём» её дважды.
+            self._state = "idle"
 
     def _deliver(self, text: str) -> None:
         self._emit({"type": "offline-ear", "event": "command", "text": text})
