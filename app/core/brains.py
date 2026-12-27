@@ -280,6 +280,35 @@ class SubscriptionBrain(BrainProvider):
                           error="Подписка ещё не подключена: вендорский сервис появится на этапе replica-backend. Выберите демо-мозг или локальный ИИ.")
 
 
+def _http_error_detail(exc: "urllib.error.HTTPError") -> str:
+    """Достаёт внятную причину из тела ответа оператора.
+
+    OpenAI-совместимые сервисы (OpenRouter и т.п.) кладут текст в
+    {"error": {"message": ...}} — например «Rate limit exceeded:
+    free-models-per-day». Без этого пользователь видит лишь голый
+    «HTTP 429» и не может понять, что происходит. Пустая строка, если
+    тело недоступно или не разбирается.
+    """
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - тело может быть недоступно
+        return ""
+    if not raw:
+        return ""
+    try:
+        data = json.loads(raw)
+        err = data.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message") or ""
+            if msg:
+                return str(msg)[:400]
+        elif isinstance(err, str) and err:
+            return err[:400]
+    except ValueError:
+        pass
+    return raw[:200]
+
+
 class ByokBrain(BrainProvider):
     """Customer's own cloud key (OpenAI-compatible chat completions).
 
@@ -315,8 +344,10 @@ class ByokBrain(BrainProvider):
             with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            detail = _http_error_detail(exc)
+            hint = f" — {detail}" if detail else " — ключ или модель не приняты"
             return {"ok": False, "models": [],
-                    "error": f"Оператор ответил HTTP {exc.code} — ключ или модель не приняты"}
+                    "error": f"Оператор ответил HTTP {exc.code}{hint}"}
         except (urllib.error.URLError, ValueError, TimeoutError) as exc:
             return {"ok": False, "models": [], "error": f"Оператор не отвечает: {exc}"}
         models = [str(m.get("id")) for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
@@ -382,8 +413,11 @@ class ByokBrain(BrainProvider):
             return BrainReply(text=text, provider=self.id, model=self.model,
                               tool_calls=calls)
         except urllib.error.HTTPError as exc:
+            detail = _http_error_detail(exc)
+            hint = f": {detail}" if detail else ""
             return BrainReply(text="", provider=self.id,
-                              error=f"Облако по своему ключу не ответило (HTTP {exc.code})")
+                              error=f"Облако по своему ключу ответило ошибкой "
+                                    f"HTTP {exc.code}{hint}")
         except (urllib.error.URLError, KeyError, IndexError, ValueError) as exc:
             return BrainReply(text="", provider=self.id,
                               error=f"Облако по своему ключу не ответило: {exc}")

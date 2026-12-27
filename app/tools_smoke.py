@@ -253,13 +253,25 @@ async def main() -> int:
                 assert v_err["state"] == "error" and v_err["id"] == "xx-nope", v_err
                 print("9. каталог моделей Vosk: OK", flush=True)
 
-                # --- 10. офлайн-слух: честная ошибка + wake_extract ---------
-                # В тестовом venv (Python 3.14) пакета vosk нет — ядро
-                # обязано это честно сказать, а не падать.
+                # --- 10. офлайн-слух: честный исход + wake_extract ---------
+                # Исход зависит от окружения: если пакет vosk установлен и
+                # модель на месте — сессия стартует (ready); если vosk нет —
+                # ядро честно сообщает об ошибке, а не падает. Проверяем
+                # фактический исход по наличию vosk, а не предполагаем его.
+                import importlib.util
+                _vosk_here = importlib.util.find_spec("vosk") is not None
                 await ws.send(json.dumps({"type": "offline-start"}))
                 oev = await _wait_kind(ws, "offline-ear")
-                assert oev["event"] == "error", oev
-                assert "vosk" in (oev.get("text") or "").lower(), oev
+                if _vosk_here:
+                    assert oev["event"] == "ready", oev
+                    # Глушим сессию, чтобы проверка «бинарный кадр без
+                    # сессии» ниже осталась честной.
+                    await ws.send(json.dumps({"type": "offline-stop"}))
+                    sev = await _wait_kind(ws, "offline-ear")
+                    assert sev["event"] == "stopped", sev
+                else:
+                    assert oev["event"] == "error", oev
+                    assert "vosk" in (oev.get("text") or "").lower(), oev
                 # Чистая функция извлечения имени — прямо из модуля.
                 # VoskSmall не знает редкое «Бастет» и слышит его по-разному;
                 # regex ловит семейство (живой зонд Piper→Vosk): баскет,

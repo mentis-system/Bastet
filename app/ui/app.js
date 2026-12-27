@@ -1636,7 +1636,25 @@ function openConfig(providerId) {
   document.querySelectorAll("[data-cfg]").forEach((f) => {
     f.hidden = f.getAttribute("data-cfg") !== providerId;
   });
+  if (providerId === "byok") updateByokKeySavedHint();
   els.configCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// Ключ никогда не возвращается в браузер (только флаг key_set), поэтому поле
+// всегда пустое. Без подписи это выглядит как «ключ забылся» — показываем,
+// что ключ на самом деле сохранён на устройстве.
+function updateByokKeySavedHint() {
+  const el = byokEl("byokKeySaved");
+  if (!el) return;
+  const byok = (providers || []).find((p) => p.id === "byok");
+  if (byok && byok.key_set) {
+    el.textContent = "✓ Ключ уже сохранён на этом устройстве. Оставьте поле пустым, "
+      + "чтобы сохранить текущий, или введите новый.";
+    el.hidden = false;
+  } else {
+    el.textContent = "";
+    el.hidden = true;
+  }
 }
 
 // --- Экран «Подключение»: пульт с телефона ------------------------------
