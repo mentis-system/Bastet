@@ -257,3 +257,31 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   recognizer: wake → command → dialog_open → follow-up without name →
   dialog_timeout) 10b PASS, full suite PASS; live probe on .venv312:
   offline-start → ready → offline-dialog-open → dialog_open(30 s) → stopped.
+- WAKE-WORD reliability + owner items 1&2 (speech-text cleaning, listening
+  indicator) · 2026-12-27 · done · Owner: «dialogue stopped working,
+  reacts very poorly to «Бастет»; do items 1 (clean asterisks/slashes from
+  speech) and 2 (red mic button while she listens); check the «Бастет»
+  trigger». Built a LIVE probe (synth speech with Piper → PCM 16k → real
+  Vosk over WebSocket, no microphone needed) — it exposed the root cause:
+  «Бастет» is NOT in the VoskSmall-ru vocabulary, so free recognition maps
+  it to similar known words (баскет/бастер/бас те/мастиот — varies per run).
+  Tested the «Vosk grammar» hypothesis and REJECTED it: with a wake-word
+  grammar Vosk returns [unk] for everything (the words are absent from the
+  model vocabulary). Fixes: (1) WAKE_RE now catches the family of audible
+  variants (бастет/баскет/бастер/бастиет/вастет/пастет) but NOT баскетбол
+  (negative lookahead (?!бол)) and NOT мастер (м not in the first-position
+  class). (2) Partial-result wake: the name in an intermediate result wakes
+  immediately (Vosk's endpoint lags). (3) Command-phase guards: a bare name
+  or a single-word fragment (<2 meaningful words) is NOT delivered to the
+  brain. (4) Items 1&2: _clean_for_speech (server, before Piper/pyttsx3) +
+  cleanForSpeech (client, browser TTS) strip markdown (asterisks, slashes,
+  hashes, list bullets, links) from synthesized speech — chat keeps the
+  original; the mic button stays red while offline ears are active. Tests:
+  tools_smoke scenario 10 extended (regex variants True/False) + new 10d
+  (partial-wake; name-only & fragment not delivered; «какая погода»
+  delivered) PASS; full smoke_test PASS; live probe: «Бастет раз два три»
+  → wake + command «раз два три» (name stripped). Honest limitation: the
+  ISOLATED «Бастет» via VoskSmall is still not 100% (rare name absent from
+  the vocabulary); the phrase «Бастет <command>» is reliable via partial-
+  wake. A dedicated wake-word detector (openWakeWord) is the next step for
+  100% isolated-name reliability — pending owner's go-ahead.
