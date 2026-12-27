@@ -35,6 +35,8 @@ ALLOWED_HOSTS = {
     "api.openai.com", "api.deepseek.com", "api.groq.com", "api.mistral.ai",
     "api.anthropic.com", "generativelanguage.googleapis.com",
     "openrouter.ai", "api.together.xyz", "api.fireworks.ai",
+    # Nvidia NIM — бесплатный доступ к моделям (пресет по запросу, 27.12.2026).
+    "integrate.api.nvidia.com",
     "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
     "www.w3.org", "w3.org",
     # «Руки» релиза 1: бесплатные умения без ключей — погода (wttr.in)

@@ -68,6 +68,22 @@ BYOK_PRESETS: dict[str, dict] = {
         "key_hint": "Ключ из console.mistral.ai → API keys",
         "needs_key": True,
     },
+    "nvidia": {
+        # Бесплатный доступ через Nvidia NIM (integrate.api.nvidia.com).
+        # Ключ пользователь вставляет сам: build.nvidia.com → Get API Keys.
+        "label": "Nvidia (бесплатно)",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "suggested_models": [
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "google/gemma-3-12b-it",
+            "qwen/qwen4-35b-a3b",
+            "z-ai/glm-5.3-flash",
+        ],
+        "key_hint": "Ключ из build.nvidia.com → Get API Keys (бесплатный тариф)",
+        "needs_key": True,
+    },
     "ollama": {
         "label": "Ollama (локально, свой ПК)",
         "base_url": "http://127.0.0.1:11434/v1",
