@@ -414,6 +414,25 @@ function applyBrowserVoiceFormValues() {
   fillBrowserVoices();
 }
 
+// Чистит markdown и служебные знаки, чтобы браузерный голос не читал
+// «звёздочки», «косые черты» и решётки (зеркало серверной _clean_for_speech).
+function cleanForSpeech(text) {
+  let t = String(text || "");
+  t = t.replace(/```[\s\S]*?```/g, " … ");
+  t = t.replace(/`([^`]*)`/g, "$1");
+  t = t.replace(/\*\*([^*]*)\*\*/g, "$1");
+  t = t.replace(/\*([^*]*)\*/g, "$1");
+  t = t.replace(/_{1,3}([^_]*)_{1,3}/g, "$1");
+  t = t.replace(/^#{1,6}\s*/gm, "");
+  t = t.replace(/^\s*[-•]\s*/gm, "");
+  t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  t = t.split("|").join(" ");
+  t = t.split("/").join(" ");
+  t = t.replace(/\s*—\s*/g, ", ");
+  t = t.replace(/[ \t]{2,}/g, " ");
+  return t.trim();
+}
+
 function speak(text) {
   if (!speakEnabled || !text) return;
   if (!("speechSynthesis" in window)) return;
@@ -424,7 +443,7 @@ function speak(text) {
   // voice OR as a fallback when server synthesis is unavailable. So here we
   // simply run the browser synthesizer when asked to.
   window.speechSynthesis.cancel();
-  const clean = String(text).replace(/[#*_`>]/g, "").slice(0, 600);
+  const clean = cleanForSpeech(text).slice(0, 600);
   const utter = new SpeechSynthesisUtterance(clean);
   const s = browserVoiceSettings;
   utter.lang = s.lang || "ru-RU";
@@ -2956,6 +2975,9 @@ function cleanupOfflineEars() {
   const o = offlineEars;
   offlineEars = null;
   offlineActive = false;
+  // Индикатор «всегда на слуху» гаснем вместе со слухом.
+  els.micBtn.classList.remove("is-listening");
+  els.micBtn.setAttribute("aria-pressed", "false");
   if (o) {
     try { o.node.port.postMessage({ type: "stop" }); } catch (_) {}
     try { o.src.disconnect(); } catch (_) {}
@@ -3005,6 +3027,9 @@ async function startOfflineEars() {
   src.connect(node);
   offlineEars = { ctx, node, src, stream };
   offlineActive = true;
+  // Индикатор: она всегда на слуху — кнопка микрофона горит красным.
+  els.micBtn.classList.add("is-listening");
+  els.micBtn.setAttribute("aria-pressed", "true");
   // Браузерный слушатель имени уступает место ядру: один потребитель микрофона.
   if (wakeListening) stopWakeListener();
   ws.send(JSON.stringify({ type: "offline-start" }));

@@ -261,11 +261,20 @@ async def main() -> int:
                 assert oev["event"] == "error", oev
                 assert "vosk" in (oev.get("text") or "").lower(), oev
                 # Чистая функция извлечения имени — прямо из модуля.
+                # VoskSmall не знает редкое «Бастет» и слышит его по-разному;
+                # regex ловит семейство (живой зонд Piper→Vosk): баскет,
+                # бастер, бастиет, вастет, пастет — но НЕ баскетбол/мастер.
                 from core.offline_ears import wake_extract
                 assert wake_extract("бастет запиши расход 40") == \
                     (True, "запиши расход 40")
                 assert wake_extract("Бастет")[0] is True
                 assert wake_extract("привет, как дела") == (False, "")
+                for variant in ("баскет", "бастер", "бастиет", "вастет",
+                                "пастет", "bastet"):
+                    assert wake_extract(variant)[0] is True, variant
+                for false_wake in ("баскетбол", "мастер", "мастерская",
+                                   "кастет", "паспорт", "раз два три"):
+                    assert wake_extract(false_wake)[0] is False, false_wake
                 # Бинарный кадр без сессии — не роняет сервер.
                 await ws.send(b"\x00\x00" * 64)
                 await ws.send(json.dumps({"type": "say", "text": "привет"}))
@@ -331,6 +340,69 @@ async def main() -> int:
                                   for e in events))
                 sess.stop()
                 print("10b. Диалоговое окно: state-машина: OK", flush=True)
+
+                # --- 10d. Partial-wake + guard'ы команды ---------------------
+                # Имя в ПРОМЕЖУТОЧНОМ результате будит сразу; в фазе команды
+                # голое имя и одиночный обрывок НЕ доставляются в мозг.
+                class _FakeRec2:
+                    """Сценарий на кадр: ('final'|'partial', текст)."""
+                    def __init__(self, script):
+                        self.script = script
+                        self.pos = 0
+
+                    def AcceptWaveform(self, chunk):
+                        if (self.pos < len(self.script)
+                                and self.script[self.pos][0] == "final"):
+                            self.pos += 1
+                            return True
+                        return False
+
+                    def Result(self):
+                        return json.dumps(
+                            {"text": self.script[self.pos - 1][1]})
+
+                    def PartialResult(self):
+                        if (self.pos < len(self.script)
+                                and self.script[self.pos][0] == "partial"):
+                            text = self.script[self.pos][1]
+                            self.pos += 1
+                            return json.dumps({"partial": text})
+                        return json.dumps({"partial": ""})
+
+                events4 = []
+                cmds4 = []
+                sess4 = OfflineEarsSession(
+                    None, events4.append, cmds4.append,
+                    rec_factory=lambda: _FakeRec2([
+                        ("partial", "бастет"),   # partial-wake (idle)
+                        ("final", "бастет"),     # имя-в-команде → не доставляется
+                        ("final", "шум"),        # одиночный обрывок → не доставляется
+                        ("final", "какая погода"),  # 2 слова → доставляется
+                    ]),
+                    command_timeout=5.0, dialog_timeout=5.0)
+                sess4.start()
+                chunk4 = b"\x01\x02" * 100
+
+                def _wait4(pred, tries=100):
+                    for _ in range(tries):
+                        if pred():
+                            return
+                        _time.sleep(0.05)
+                    raise AssertionError("10d condition not reached: "
+                                         + repr(events4[-5:]) + repr(cmds4))
+
+                sess4.feed(chunk4)  # partial «бастет» → мгновенный wake
+                _wait4(lambda: any(e.get("event") == "wake"
+                                   and e.get("partial") for e in events4))
+                sess4.feed(chunk4)  # финал — только имя: ждём вопрос, не команда
+                sess4.feed(chunk4)  # одиночный обрывок «шум»: не команда
+                _time.sleep(0.3)
+                assert not cmds4, f"мусор доставлен в мозг: {cmds4}"
+                sess4.feed(chunk4)  # «какая погода» — настоящая команда
+                _wait4(lambda: len(cmds4) == 1)
+                assert cmds4[0] == "какая погода", cmds4
+                sess4.stop()
+                print("10d. Partial-wake + guard'ы команды: OK", flush=True)
 
                 print("TOOLS SMOKE: PASS", flush=True)
 

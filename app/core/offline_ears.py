@@ -26,9 +26,14 @@ import re
 import threading
 import time
 
-# Имя может быть записано распознавалкой с ошибками («бастед», «баcтет»
-# с латинской c) — ловим мягким regex, как в браузерном wake-word.
-WAKE_RE = re.compile(r"(б[аб]с[тд][её][тд]|b[as][sc][te][eh][th])", re.IGNORECASE)
+# Имя «Бастет» — нечастое слово, и VoskSmall слышит его по-разному (живой
+# зонд синтез Piper → Vosk): «бастет», «баскет» (к вместо т), «бастер»
+# (р вместо т), «бастиет», «вастет», «пастет». Ловим всё семейство, НО:
+# не «баскетбол» (negative lookahead (?!бол)) и не «мастер» (м не в первой
+# позиции [бвп]). Конец [тдр] покрывает «бастер» безопасно.
+WAKE_RE = re.compile(
+    r"([бвп][аб]с[тдк][иы]?[еёэ][тдр](?!бол)|bast[ie][td])",
+    re.IGNORECASE)
 SILENCE_PEAK = 400          # пик |Int16|; ниже — тишина, не кормим Vosk
 COMMAND_TIMEOUT_SEC = 10.0  # ждём команду после одного имени
 DIALOG_TIMEOUT_SEC = 30.0   # диалоговое окно после ответа (как у Siri:
@@ -38,6 +43,15 @@ QUEUE_LIMIT = 200           # защита от раздувания очере�
 
 _TICK = object()
 _STOP = object()
+
+# Значимые слова фразы: нужны в фазе команды, чтобы не доставлять в мозг
+# одиночные обрывки («бастер», шум). Короче 3 символов — шум, отбрасываем.
+_SPEECH_WORD_RE = re.compile(r"[а-яa-zё0-9]{3,}")
+
+
+def _speech_words(text: str) -> set:
+    """Значимые слова фразы (короче 3 символов отбрасываем — шум)."""
+    return set(_SPEECH_WORD_RE.findall((text or "").lower()))
 
 
 def vosk_available() -> tuple[bool, str]:
@@ -179,7 +193,19 @@ class OfflineEarsSession:
         except ValueError:
             partial = ""
         if partial:
-            if self._state == "command":
+            if self._state == "idle":
+                # Ловим имя в ПРОМЕЖУТОЧНОМ результате — реакция мгновенная,
+                # не дожидаясь конца фразы (endpoint Vosk приходит с запозданием,
+                # из-за него «Бастет» казалось игнорировался). Regex требует
+                # целиком «бастет/баскет/…», поэтому «ба»/«баст» ещё не ловятся.
+                is_wake_p, _ = wake_extract(partial)
+                if is_wake_p:
+                    self._state = "command"
+                    self._deadline = time.time() + self._command_timeout
+                    self._emit({"type": "offline-ear", "event": "wake",
+                                "text": partial, "partial": True})
+                    return
+            elif self._state == "command":
                 # Владелец ещё говорит — не роняем таймаут команды.
                 self._deadline = time.time() + self._command_timeout
             elif self._state == "dialogue":
@@ -204,8 +230,21 @@ class OfflineEarsSession:
                 self._state = "command"
                 self._deadline = time.time() + self._command_timeout
         elif self._state == "command":
+            is_wake_c, after_c = wake_extract(text)
+            if is_wake_c and len(after_c) < 2:
+                # Финал оказался ТОЛЬКО именем («Бастет» позвали дважды или
+                # endpoint сработал на одном имени) — это не команда; ждём
+                # вопрос, а в мозг не отправляем голое «бастет».
+                self._deadline = time.time() + self._command_timeout
+                return
+            if not is_wake_c and len(_speech_words(text)) < 2:
+                # Одиночный обрывок («бастер», шум, эхо) — не команда.
+                # В мозг такое не отправляем: остаёмся в режиме команды.
+                self._deadline = time.time() + self._command_timeout
+                return
             self._state = "idle"
-            self._deliver(text)
+            # Имя внутри команды отрезаем: «Бастет раз два три» → «раз два три».
+            self._deliver(after_c if (is_wake_c and len(after_c) >= 2) else text)
         else:  # dialogue — следующий вопрос без имени
             # Имя внутри окна допустимо («Бастет, а ещё…») — отправляем
             # фразу после имени; без имени — фразу целиком.
