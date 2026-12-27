@@ -196,3 +196,20 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   Chrome ends continuous recognition after silence — the listener restarts
   with a 400 ms delay. Checks: node --check OK, check_ui OK, tools_smoke
   9/9 PASS. Mic cannot be automated — live checklist handed to the owner.
+- Voice fixes round 3 (owner report: Vosk «Не настроен» despite a downloaded
+  model; mic flicker also on the MANUAL button) · 2026-12-27 · done ·
+  (1) Vosk: the owner had saved the placeholder path `C:\models\...` from the
+  input hint while the real model lives in `models/vosk/` — `_build_voice`
+  now falls back to the first actually-installed model whenever the
+  configured `vosk_model_dir` is empty OR missing on disk; VoskEars.status
+  names the missing folder honestly. Live probe: vosk ears connected with
+  the real path despite the broken saved one. (2) Mic flicker on the manual
+  button: startListening now tags every instance with an epoch (dead
+  instances' handlers are ignored), silently retries up to 2x when an
+  instance dies <1.5 s (mic conflict / service hiccup), and the manual mic
+  waits 400 ms after pausing the wake listener before starting (the engine
+  needs time to release the mic). tools_smoke 9/9 PASS, node --check OK.
+  Honest caveat given to the owner: Vosk provider being "connected" does
+  NOT mean offline listening works yet — there is still no browser-mic →
+  server audio streaming pipeline; that is the next big voice-sprint step
+  (offline wake-word + offline ears).

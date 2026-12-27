@@ -76,8 +76,14 @@ class VoskEars(EarsProvider):
             return VoiceStatus(id=self.id, kind=self.kind, state="not-configured",
                                detail="Пакет vosk не установлен (для Python 3.14 колесо может отсутствовать; серверный путь — Python 3.11/3.12)")
         if not self.model_dir or not Path(self.model_dir).is_dir():
-            return VoiceStatus(id=self.id, kind=self.kind, state="not-configured",
-                               detail="Укажите папку с моделью Vosk (официальный пакет модели, напр. vosk-model-small-ru)")
+            detail = ("Укажите папку с моделью Vosk (официальный пакет модели, "
+                      "напр. vosk-model-small-ru)")
+            if self.model_dir:
+                detail = (f"Папка модели не найдена: {self.model_dir} — "
+                          "скачайте модель кнопкой «Скачать» в списке ниже или "
+                          "укажите путь к установленной модели")
+            return VoiceStatus(id=self.id, kind=self.kind,
+                               state="not-configured", detail=detail)
         return VoiceStatus(id=self.id, kind=self.kind, state="connected",
                            detail=f"Модель Vosk: {self.model_dir}")
 

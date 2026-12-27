@@ -248,6 +248,11 @@ let speakEnabled = true;
 let listening = false;
 let recognition = null;
 let speakingNow = false;
+// Устойчивость распознавания команды: epoch отсекает обработчики мёртвых
+// экземпляров, повторы тихо перезапускают «секундно умершее» распознавание.
+let listenEpoch = 0;
+let listenRetries = 0;
+let listenStartTs = 0;
 
 // --- LAN-режим: код доступа для телефона --------------------------------
 // Код приходит в ссылке (?token=...), хранится в sessionStorage и
@@ -1754,8 +1759,16 @@ function toggleListening() {
   }
   // barge-in: starting to speak while the assistant is talking cancels speech
   if (speakingNow) bargeIn();
+  listenRetries = 0; // новое действие владельца — счётчик повторов сброшен
   // Ручной микрофон не должен спорить с фоном ожидания имени.
-  if (wakeListening) pauseWakeForSpeech();
+  if (wakeListening) {
+    pauseWakeForSpeech();
+    // Движку нужно время отпустить микрофон: старт сразу после остановки
+    // фонового слушателя погибает в конфликте («секундное включение и
+    // выключение»).
+    setTimeout(() => startListening(), 400);
+    return;
+  }
   startListening();
 }
 
@@ -1774,6 +1787,10 @@ function startListening() {
       wakeRecognition = null;
     }
   }
+  // Каждый экземпляр получает свой epoch: обработчики мёртвых экземпляров
+  // (те, что остановлены намеренно или заменены) игнорируются.
+  const epoch = ++listenEpoch;
+  listenStartTs = Date.now();
   recognition = new SR();
   recognition.lang = browserVoiceSettings.lang || "ru-RU";
   recognition.interimResults = !!browserVoiceSettings.interim;
@@ -1816,6 +1833,20 @@ function startListening() {
     }
   };
   recognition.onerror = (ev) => {
+    if (epoch !== listenEpoch) return; // экземпляр заменён/остановлен — тихо
+    const lived = Date.now() - listenStartTs;
+    // Экземпляр умер меньше чем за 1.5 с — это конфликт за микрофон или
+    // сбой сервиса, а не реальная тишина: тихо перезапускаем (до 2 раз).
+    if ((ev.error === "aborted" || ev.error === "no-speech") &&
+        listenRetries < 2 && lived < 1500) {
+      listenRetries += 1;
+      listening = false;
+      setTimeout(() => {
+        if (epoch === listenEpoch && !listening) startListening();
+      }, 500);
+      return;
+    }
+    listenRetries = 0;
     stopListening();
     const reasons = {
       "not-allowed": "Микрофон запрещён в браузере — разрешите доступ или пишите текстом.",
@@ -1826,7 +1857,10 @@ function startListening() {
     };
     setMicStatus(reasons[ev.error] || ("Ошибка распознавания: " + ev.error));
   };
-  recognition.onend = () => { if (listening) stopListening(); };
+  recognition.onend = () => {
+    if (epoch !== listenEpoch) return;
+    if (listening) stopListening();
+  };
   try {
     recognition.start();
   } catch (_) {

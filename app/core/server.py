@@ -342,9 +342,12 @@ class Core:
 
     def _build_voice(self) -> None:
         cfg = self.state.get_json_setting("voice_config", {})
-        # Путь к модели Vosk не задан — автоматически подхватываем первую
-        # установленную модель из папки загрузки (кнопка «Скачать» на «Слухе»).
-        if not str(cfg.get("vosk_model_dir") or "").strip():
+        # Путь к модели Vosk не задан ИЛИ указанной папки нет на диске
+        # (частый случай: владелец вписал путь из примера-подсказки) —
+        # подхватываем первую реально установленную модель из папки
+        # загрузки (кнопка «Скачать» на «Слухе»).
+        configured = str(cfg.get("vosk_model_dir") or "").strip()
+        if not configured or not Path(configured).is_dir():
             found = vosk_models.find_installed_model(self._vosk_models_base())
             if found:
                 cfg["vosk_model_dir"] = found
