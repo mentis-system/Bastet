@@ -42,6 +42,8 @@ ALLOWED_HOSTS = {
     "wttr.in", "html.duckduckgo.com",
     # Голоса Piper «по кнопке»: открытый датасет rhasspy/piper-voices.
     "huggingface.co",
+    # Модели Vosk «по кнопке»: официальный сайт Vosk (Apache 2.0).
+    "alphacephei.com",
 }
 # на github.com допускаются только свои репозитории и репозиторий методологии
 ALLOWED_GITHUB_PATHS = ("mentis-system/", "Jakeschincariol/replica-skill")

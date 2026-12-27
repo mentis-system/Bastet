@@ -162,3 +162,22 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   the running server listed all 6 with correct installed flags (carlfm
   missing — downloadable). URL mechanism verified via urllib range read
   (302 -> CDN, 200). check_ui.py OK, node --check OK.
+- VOSK models on demand (symmetric to Piper voices) · 2026-12-27 · done ·
+  Owner asked whether the Vosk card is ready and will get a download
+  button — it wasn't, so it now is. New `app/core/vosk_models.py`:
+  catalog of 3 official light Vosk models (Apache 2.0, alphacephei.com) —
+  ru (vosk-model-small-ru-0.22, 45M), es (vosk-model-small-es-0.42),
+  en-US (vosk-model-small-en-us-0.15); atomic downloader (zip .part ->
+  extract -> verify conf/model.conf or am/ -> remove archive) with
+  progress. Server: WS `vosk-models` (catalog + installed flag) and
+  `vosk-download` (started/progress%/done/error, duplicate guard); on
+  success the model path is auto-saved when `vosk_model_dir` is empty and
+  `_build_voice` re-runs, so offline ears work immediately without
+  «Сохранить путь»; `_build_voice` also auto-detects the first installed
+  model on every start when no path is set. UI: «Доступные модели Vosk:»
+  block in the Vosk card of the ears tab, same row/button pattern as
+  Piper; done state fills the path input. brand_sweep allowlist:
+  alphacephei.com. Tests: tools_smoke.py scenario 9 (catalog shape,
+  unknown-model error) 9/9 PASS; live probe: ru model installed=True,
+  vosk ears status connected with auto-detected path; all 3 URLs verified
+  via urllib (200 + zip magic). check_ui.py OK, node --check OK.

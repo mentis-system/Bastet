@@ -51,6 +51,7 @@ const els = {
   weatherWatchCity: $("#weatherWatchCity"),
   weatherWatchCountry: $("#weatherWatchCountry"),
   piperCatalog: $("#piperCatalog"),
+  voskCatalog: $("#voskCatalog"),
   themeToggle: $("#themeToggle"),
   earsGrid: $("#earsGrid"),
   voiceGrid: $("#voiceGrid"),
@@ -1470,6 +1471,7 @@ els.nav.addEventListener("click", (e) => {
       requestWeather(weatherGeoOn ? "" : (els.weatherCity ? els.weatherCity.value.trim() : ""), weatherGeoOn);
     }
     if (btn.dataset.view === "voice") requestPiperCatalog();
+    if (btn.dataset.view === "ears") requestVoskCatalog();
   }
 });
 
@@ -2031,6 +2033,12 @@ function handleServerMessage(data) {
     case "piper-download":
       applyPiperDownloadState(data);
       break;
+    case "vosk-models":
+      renderVoskCatalog(data);
+      break;
+    case "vosk-download":
+      applyVoskDownloadState(data);
+      break;
     case "tool-confirm":
       showToolConfirm(data);
       setWidgetState("speaking");
@@ -2467,6 +2475,95 @@ function applyPiperDownloadState(data, silent) {
     btn.disabled = false;
     if (err && !silent) {
       err.textContent = data.error || "Не удалось скачать голос.";
+      err.hidden = false;
+    }
+  }
+}
+
+// --- Модели Vosk «по кнопке»: каталог и загрузка (симметрично Piper) -------
+const voskDlState = {};      // id -> {state, percent, error}
+
+function requestVoskCatalog() {
+  if (wsOpen()) ws.send(JSON.stringify({ type: "vosk-models" }));
+}
+
+function renderVoskCatalog(data) {
+  const models = data.models || [];
+  if (!els.voskCatalog) return;
+  els.voskCatalog.innerHTML = "";
+  if (!models.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Список моделей пуст.";
+    els.voskCatalog.appendChild(p);
+    return;
+  }
+  models.forEach((m) => {
+    const row = document.createElement("div");
+    row.className = "piper-voice-row";
+    row.dataset.voice = m.id;
+
+    const info = document.createElement("div");
+    info.className = "piper-voice-info";
+    const title = document.createElement("span");
+    title.className = "piper-voice-title";
+    title.textContent = m.title || m.id;
+    const meta = document.createElement("span");
+    meta.className = "muted piper-voice-meta";
+    meta.textContent = `${m.lang} · ~${m.size_mb} МБ · офлайн`;
+    info.appendChild(title);
+    info.appendChild(meta);
+    row.appendChild(info);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm " + (m.installed ? "btn-ghost" : "btn-primary");
+    btn.dataset.piperBtn = m.id;
+    btn.textContent = m.installed ? "Скачана ✓" : "Скачать";
+    if (m.installed) btn.disabled = true;
+    btn.addEventListener("click", () => {
+      ws.send(JSON.stringify({ type: "vosk-download", id: m.id }));
+    });
+    row.appendChild(btn);
+
+    const err = document.createElement("p");
+    err.className = "form-error piper-voice-error";
+    err.hidden = true;
+    err.dataset.piperErr = m.id;
+    row.appendChild(err);
+    els.voskCatalog.appendChild(row);
+  });
+  Object.keys(voskDlState).forEach((id) =>
+    applyVoskDownloadState({ id, ...voskDlState[id] }, true));
+}
+
+function applyVoskDownloadState(data, silent) {
+  const id = data.id || "";
+  if (!id) return;
+  voskDlState[id] = { state: data.state, percent: data.percent, error: data.error };
+  const row = document.querySelector(`.piper-voice-row[data-voice="${id}"]`);
+  if (!row) return;
+  const btn = row.querySelector(`[data-piper-btn="${id}"]`);
+  const err = row.querySelector(`[data-piper-err="${id}"]`);
+  if (!btn) return;
+  btn.disabled = true;
+  if (data.state === "started") {
+    btn.textContent = "Скачиваюсь… 0%";
+  } else if (data.state === "progress") {
+    btn.textContent = `Скачиваюсь… ${data.percent || 0}%`;
+  } else if (data.state === "done") {
+    delete voskDlState[id];
+    btn.textContent = "Скачана ✓";
+    // Путь подхватился сам — просто показываем его в поле формы.
+    const dirInput = $("#cfgVoskDir");
+    if (dirInput && data.model_dir) dirInput.value = data.model_dir;
+    requestVoskCatalog();
+  } else if (data.state === "error") {
+    delete voskDlState[id];
+    btn.textContent = "Скачать";
+    btn.disabled = false;
+    if (err && !silent) {
+      err.textContent = data.error || "Не удалось скачать модель.";
       err.hidden = false;
     }
   }

@@ -234,6 +234,25 @@ async def main() -> int:
                 assert err["state"] == "error" and err["id"] == "xx-nope", err
                 print("8. каталог голосов Piper: OK", flush=True)
 
+                # --- 9. каталог моделей Vosk: формат + ошибка ----------------
+                await ws.send(json.dumps({"type": "vosk-models"}))
+                vcat = await _wait_kind(ws, "vosk-models")
+                models = {m["id"]: m for m in vcat.get("models", [])}
+                assert len(models) == 3, f"ожидалось 3 модели: {len(models)}"
+                for mid in ("vosk-model-small-ru-0.22",
+                            "vosk-model-small-es-0.42",
+                            "vosk-model-small-en-us-0.15"):
+                    assert mid in models, f"нет модели {mid}"
+                    assert isinstance(models[mid]["installed"], bool)
+                # Неизвестная модель — честная ошибка, без сети.
+                await ws.send(json.dumps({"type": "vosk-download",
+                                          "id": "xx-nope"}))
+                v_started = await _wait_kind(ws, "vosk-download")
+                assert v_started["state"] == "started", v_started
+                v_err = await _wait_kind(ws, "vosk-download")
+                assert v_err["state"] == "error" and v_err["id"] == "xx-nope", v_err
+                print("9. каталог моделей Vosk: OK", flush=True)
+
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())

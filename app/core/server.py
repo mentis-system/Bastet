@@ -36,6 +36,7 @@ from core.voice import build_voice_providers
 from core import lan
 from core import tools as tools_mod
 from core import piper_voices
+from core import vosk_models
 
 import os
 
@@ -331,6 +332,8 @@ class Core:
         self._weather_cache: dict = {}
         # Идущие загрузки голосов Piper (защита от двойного клика).
         self._piper_downloads: set[str] = set()
+        # Идущие загрузки моделей Vosk (защита от двойного клика).
+        self._vosk_downloads: set[str] = set()
         # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
         # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
         self._provider_probes: list[tuple[str, object]] = []
@@ -339,6 +342,12 @@ class Core:
 
     def _build_voice(self) -> None:
         cfg = self.state.get_json_setting("voice_config", {})
+        # Путь к модели Vosk не задан — автоматически подхватываем первую
+        # установленную модель из папки загрузки (кнопка «Скачать» на «Слухе»).
+        if not str(cfg.get("vosk_model_dir") or "").strip():
+            found = vosk_models.find_installed_model(self._vosk_models_base())
+            if found:
+                cfg["vosk_model_dir"] = found
         cfg["_active_ears"] = self.state.get_setting("active_ears", "browser") or "browser"
         cfg["_active_voice"] = self.state.get_setting("active_voice", "browser") or "browser"
         (self.ears, self.voices,
@@ -1349,6 +1358,63 @@ class Core:
                                   "state": "error",
                                   "error": res.get("error", "Ошибка загрузки")})
 
+    # --- Модели Vosk «по кнопке» (вкладка «Слух») ----------------------------
+    # Симметрично голосам Piper: модель (~40–45 МБ) не вкладывается в
+    # программу, владелец скачивает только нужный язык (ru/es/en).
+    def _vosk_models_base(self) -> str:
+        cfg = self.state.get_json_setting("voice_config", {})
+        d = str(cfg.get("vosk_models_base_dir") or "").strip()
+        return d or str(APP_DIR.parent / "models" / "vosk")
+
+    def vosk_catalog_snapshot(self) -> dict:
+        d = self._vosk_models_base()
+        return {"dir": d, "models": vosk_models.catalog_snapshot(d)}
+
+    async def _vosk_download(self, model_id: str, ws) -> None:
+        """Скачивание модели в фоне: прогресс, распаковка, автоподхват пути."""
+        if model_id in self._vosk_downloads:
+            await ws.send(json.dumps(
+                {"type": "vosk-download", "id": model_id,
+                 "state": "error", "error": "Эта модель уже скачивается"},
+                ensure_ascii=False))
+            return
+        self._vosk_downloads.add(model_id)
+        base = self._vosk_models_base()
+        await self.broadcast({"type": "vosk-download", "id": model_id,
+                              "state": "started"})
+        loop = asyncio.get_running_loop()
+
+        def progress(pct: int) -> None:
+            asyncio.run_coroutine_threadsafe(
+                self.broadcast({"type": "vosk-download", "id": model_id,
+                                "state": "progress", "percent": pct}),
+                loop)
+
+        try:
+            res = await asyncio.to_thread(vosk_models.download_model,
+                                          model_id, base, progress)
+        finally:
+            self._vosk_downloads.discard(model_id)
+        if res.get("ok"):
+            model_dir = res.get("model_dir", "")
+            # Путь к модели не задан — сохраняем скачанный, Vosk заработает
+            # сразу, без «Сохранить путь».
+            cfg = self.state.get_json_setting("voice_config", {})
+            if not str(cfg.get("vosk_model_dir") or "").strip() and model_dir:
+                cfg["vosk_model_dir"] = model_dir
+                self.state.set_json_setting("voice_config", cfg)
+            self._build_voice()
+            await self.broadcast({"type": "vosk-download", "id": model_id,
+                                  "state": "done", "model_dir": model_dir})
+            snap = await asyncio.to_thread(self.vosk_catalog_snapshot)
+            await self.broadcast({"type": "vosk-models", **snap})
+            await self.broadcast({"type": "voice",
+                                  "voice": self.voice_statuses()})
+        else:
+            await self.broadcast({"type": "vosk-download", "id": model_id,
+                                  "state": "error",
+                                  "error": res.get("error", "Ошибка загрузки")})
+
     def answer_tool_confirmation(self, call_id: str, approved: bool) -> bool:
         """Ответ владельца на подтверждение умения (паттерн _task_confirm)."""
         future = self.tool_confirmations.get(call_id)
@@ -2097,6 +2163,12 @@ class Core:
                                              ensure_ascii=False))
                 elif kind == "piper-download":
                     await self._piper_download(str(data.get("id") or ""), ws)
+                elif kind == "vosk-models":
+                    snap = await asyncio.to_thread(self.vosk_catalog_snapshot)
+                    await ws.send(json.dumps({"type": "vosk-models", **snap},
+                                             ensure_ascii=False))
+                elif kind == "vosk-download":
+                    await self._vosk_download(str(data.get("id") or ""), ws)
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),
