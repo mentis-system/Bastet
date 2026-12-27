@@ -1098,6 +1098,14 @@ class Core:
     def memory_context_text(self) -> str:
         """System-context block for the brain: constitution, soul, notes."""
         parts: list[str] = []
+        # «Руки»/погода: модель должна знать место владельца и не спрашивать
+        # город, если он не назван в запросе.
+        weather_city = self.state.get_setting("weather_city", "").strip()
+        if weather_city:
+            parts.append(
+                f"Основной город владельца: {weather_city}. Если в запросе о "
+                "погоде город не назван — вызывай умение weather с этим городом "
+                "(не переспрашивай).")
         constitution = self.state.get_setting(CONSTITUTION_SETTING, "").strip()
         if constitution:
             parts.append("Конституция (правила, которыми ты живёшь):\n" + constitution)
@@ -1479,7 +1487,15 @@ class Core:
                     return {"ok": False, "summary": f"Ошибка в выражении: {error}"}
                 return {"ok": True, "summary": f"Результат: {value}"}
             if name == "weather":
-                return _weather_now(str(args.get("city") or ""))
+                # Город не назван — по умолчанию берём место владельца:
+                # сохранённый «мой город», иначе геолокацию (включённую).
+                city = str(args.get("city") or "").strip()
+                if not city:
+                    city = self.state.get_setting("weather_city", "").strip()
+                if not city and self.state.get_setting(
+                        "weather_geo_enabled", "") == "1":
+                    city = self.state.get_setting("weather_geo_coords", "").strip()
+                return _weather_now(city)
             if name == "web_search":
                 return _web_search(self.state, str(args.get("query") or ""))
             return {"ok": False, "summary": f"Неизвестное умение: {name}"}

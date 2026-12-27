@@ -196,10 +196,13 @@ class EchoBrain(BrainProvider):
             m = _re.search(r"(?:посчитай|вычисли|сколько будет)\s*[:\-]?\s*(.+)", low)
             if m and _re.search(r"\d", m.group(1)):
                 return [call("calc", {"expression": m.group(1).strip(" ?.!")})]
-        if "weather" in allowed and "погода" in low:
-            m = _re.search(r"погода\s+в\s+([а-яёa-z\-\s]{2,40})", low)
-            if m:
-                return [call("weather", {"city": m.group(1).strip()})]
+        if "weather" in allowed and "погод" in low:
+            # Корень «погод» — ловит погоду/погоду/погоды во всех падежах.
+            # Город назван — берём его; не назван («покажи погоду») — пустая
+            # строка: сервер подставит сохранённый город владельца или гео.
+            m = _re.search(r"погод\w*\s+в\s+([а-яёa-z\-\s]{2,40})", low)
+            city = m.group(1).strip() if m else ""
+            return [call("weather", {"city": city})]
         if "web_search" in allowed:
             m = _re.search(r"(?:найди в интернете|поищи в интернете|погугли)\s*[:\-]?\s*(.+)", low)
             if m:

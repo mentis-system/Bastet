@@ -186,6 +186,29 @@ async def main() -> int:
                     srv_mod._weather_detail = orig_detail
                 print("6. вкладка «Погода»: OK", flush=True)
 
+                # --- 7. «покажи погоду» без города -> сохранённый город -------
+                orig_now = srv_mod._weather_now
+                seen = {}
+
+                def fake_now(city):
+                    seen["city"] = city
+                    return {"ok": True, "summary": "Погода: +7 градусов"}
+
+                srv_mod._weather_now = fake_now
+                try:
+                    await ws.send(json.dumps({"type": "say",
+                                              "text": "покажи погоду"}))
+                    ex = await _wait_kind(ws, "tool-executed")
+                    assert ex["tool"] == "weather" and ex["ok"], ex
+                    # В сценарии 6 сохранёлся город «Тестград, Тестания».
+                    assert seen.get("city") == "Тестград, Тестания", seen
+                    reply = await _wait_kind(ws, "reply")
+                    assert "+7" in reply["message"]["text"], \
+                        reply["message"]["text"]
+                finally:
+                    srv_mod._weather_now = orig_now
+                print("7. погода без города = мой город: OK", flush=True)
+
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())
