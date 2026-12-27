@@ -209,6 +209,31 @@ async def main() -> int:
                     srv_mod._weather_now = orig_now
                 print("7. погода без города = мой город: OK", flush=True)
 
+                # --- 8. каталог голосов Piper: формат + ошибка ---------------
+                await ws.send(json.dumps({"type": "piper-voices"}))
+                cat = await _wait_kind(ws, "piper-voices")
+                voices = {v["id"]: v for v in cat.get("voices", [])}
+                assert len(voices) == 6, f"ожидалось 6 голосов: {len(voices)}"
+                for vid in ("ru_RU-natasha-medium", "ru_RU-dmitri-medium",
+                            "es_ES-carlfm-medium", "es_ES-davefx-medium",
+                            "en_US-ljspeech-medium", "en_US-joe-medium"):
+                    assert vid in voices, f"нет голоса {vid}"
+                    assert isinstance(voices[vid]["installed"], bool)
+                # Пары мужской/женский на каждый язык — как обещано.
+                for lang in ("русский", "испанский", "английский"):
+                    pair = [v for v in voices.values() if v["lang"] == lang]
+                    genders = sorted(v["gender"] for v in pair)
+                    assert genders == ["female", "male"], (lang, genders)
+                # Неизвестный голос — честная ошибка, без сети.
+                # Сначала приходит started, затем error.
+                await ws.send(json.dumps({"type": "piper-download",
+                                          "id": "xx-nope"}))
+                started = await _wait_kind(ws, "piper-download")
+                assert started["state"] == "started", started
+                err = await _wait_kind(ws, "piper-download")
+                assert err["state"] == "error" and err["id"] == "xx-nope", err
+                print("8. каталог голосов Piper: OK", flush=True)
+
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())

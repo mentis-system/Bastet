@@ -50,6 +50,7 @@ const els = {
   weatherWatchForm: $("#weatherWatchForm"),
   weatherWatchCity: $("#weatherWatchCity"),
   weatherWatchCountry: $("#weatherWatchCountry"),
+  piperCatalog: $("#piperCatalog"),
   themeToggle: $("#themeToggle"),
   earsGrid: $("#earsGrid"),
   voiceGrid: $("#voiceGrid"),
@@ -1468,6 +1469,7 @@ els.nav.addEventListener("click", (e) => {
     if (btn.dataset.view === "weather") {
       requestWeather(weatherGeoOn ? "" : (els.weatherCity ? els.weatherCity.value.trim() : ""), weatherGeoOn);
     }
+    if (btn.dataset.view === "voice") requestPiperCatalog();
   }
 });
 
@@ -2023,6 +2025,12 @@ function handleServerMessage(data) {
     case "weather-watch":
       renderWeatherWatch(data.cities || []);
       break;
+    case "piper-voices":
+      renderPiperCatalog(data);
+      break;
+    case "piper-download":
+      applyPiperDownloadState(data);
+      break;
     case "tool-confirm":
       showToolConfirm(data);
       setWidgetState("speaking");
@@ -2374,6 +2382,94 @@ function switchTaskTab(tabName) {
   document.querySelectorAll(".task-tab-panel").forEach((panel) => {
     panel.classList.toggle("is-active", panel.id === "task" + tabName.charAt(0).toUpperCase() + tabName.slice(1) + "Panel");
   });
+}
+
+// --- Голоса Piper «по кнопке»: каталог бесплатных голосов и загрузка -------
+let piperVoices = [];        // последний снимок каталога
+const piperDlState = {};     // id -> {state, percent, error}
+
+function requestPiperCatalog() {
+  if (wsOpen()) ws.send(JSON.stringify({ type: "piper-voices" }));
+}
+
+function renderPiperCatalog(data) {
+  piperVoices = data.voices || [];
+  if (!els.piperCatalog) return;
+  els.piperCatalog.innerHTML = "";
+  if (!piperVoices.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Список голосов пуст.";
+    els.piperCatalog.appendChild(p);
+    return;
+  }
+  piperVoices.forEach((v) => {
+    const row = document.createElement("div");
+    row.className = "piper-voice-row";
+    row.dataset.voice = v.id;
+
+    const info = document.createElement("div");
+    info.className = "piper-voice-info";
+    const title = document.createElement("span");
+    title.className = "piper-voice-title";
+    title.textContent = v.title || v.id;
+    const meta = document.createElement("span");
+    meta.className = "muted piper-voice-meta";
+    const gender = v.gender === "female" ? "женский" : "мужской";
+    meta.textContent = `${gender} · ${v.lang} · ${v.quality} · ~${v.size_mb} МБ`;
+    info.appendChild(title);
+    info.appendChild(meta);
+    row.appendChild(info);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm " + (v.installed ? "btn-ghost" : "btn-primary");
+    btn.dataset.piperBtn = v.id;
+    btn.textContent = v.installed ? "Скачан ✓" : "Скачать";
+    if (v.installed) btn.disabled = true;
+    btn.addEventListener("click", () => {
+      ws.send(JSON.stringify({ type: "piper-download", id: v.id }));
+    });
+    row.appendChild(btn);
+
+    const err = document.createElement("p");
+    err.className = "form-error piper-voice-error";
+    err.hidden = true;
+    err.dataset.piperErr = v.id;
+    row.appendChild(err);
+    els.piperCatalog.appendChild(row);
+  });
+  // Восстановить состояние идущих загрузок после перерисовки.
+  Object.keys(piperDlState).forEach((id) => applyPiperDownloadState({ id, ...piperDlState[id] }, true));
+}
+
+function applyPiperDownloadState(data, silent) {
+  const id = data.id || "";
+  if (!id) return;
+  piperDlState[id] = { state: data.state, percent: data.percent, error: data.error };
+  const row = document.querySelector(`.piper-voice-row[data-voice="${id}"]`);
+  if (!row) return;
+  const btn = row.querySelector(`[data-piper-btn="${id}"]`);
+  const err = row.querySelector(`[data-piper-err="${id}"]`);
+  if (!btn) return;
+  btn.disabled = true;
+  if (data.state === "started") {
+    btn.textContent = "Скачиваюсь… 0%";
+  } else if (data.state === "progress") {
+    btn.textContent = `Скачиваюсь… ${data.percent || 0}%`;
+  } else if (data.state === "done") {
+    delete piperDlState[id];
+    btn.textContent = "Скачан ✓";
+    requestPiperCatalog();
+  } else if (data.state === "error") {
+    delete piperDlState[id];
+    btn.textContent = "Скачать";
+    btn.disabled = false;
+    if (err && !silent) {
+      err.textContent = data.error || "Не удалось скачать голос.";
+      err.hidden = false;
+    }
+  }
 }
 
 // --- Вкладка «Погода»: виджет сейчас/по часам/на неделю, мой город,

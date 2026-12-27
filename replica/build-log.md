@@ -145,3 +145,20 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   cache, watch add/remove, geo save + reuse; wttr.in patched) 6/6 PASS;
   live probe returned real Moscow weather (-2°C, 8 hourly slots, 3 days).
   check_ui.py OK, node --check OK.
+- PIPER voices on demand (owner decision: don't ship voices in the app) ·
+  2026-12-27 · done · New `app/core/piper_voices.py`: catalog of 6 free
+  rhasspy/piper-voices (MIT repo) in male+female pairs — ru_RU natasha/
+  dmitri, es_ES carlfm/davefx, en_US ljspeech/joe, all medium (~60 MB);
+  atomic downloader (.part -> verify size -> rename) with progress
+  callback. Server: WS `piper-voices` (catalog + installed flag per voice,
+  dir = piper_voices_dir setting or models/piper) and `piper-download`
+  (started/progress%/done/error broadcasts, duplicate-download guard,
+  auto catalog+voice refresh after success). UI: «Доступные голоса Piper:»
+  block inside the Piper card of the Voice tab — rows with name/gender/
+  language/quality/size and «Скачать» / «Скачан ✓» / live percent buttons;
+  catalog requests when the Voice tab opens. brand_sweep allowlist:
+  huggingface.co. Tests: tools_smoke.py scenario 8 (catalog shape, male+
+  female pair per language, unknown-voice error) 8/8 PASS; live probe on
+  the running server listed all 6 with correct installed flags (carlfm
+  missing — downloadable). URL mechanism verified via urllib range read
+  (302 -> CDN, 200). check_ui.py OK, node --check OK.

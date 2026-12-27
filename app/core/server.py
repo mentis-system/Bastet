@@ -35,6 +35,7 @@ from core.tasks import CONFIRM_TIMEOUT_SECONDS, TaskRunner
 from core.voice import build_voice_providers
 from core import lan
 from core import tools as tools_mod
+from core import piper_voices
 
 import os
 
@@ -328,6 +329,8 @@ class Core:
         self.tool_confirmations: dict[str, asyncio.Future] = {}
         # Кэш погоды для карточки «Календаря»: {city, ts, result}.
         self._weather_cache: dict = {}
+        # Идущие загрузки голосов Piper (защита от двойного клика).
+        self._piper_downloads: set[str] = set()
         # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
         # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
         self._provider_probes: list[tuple[str, object]] = []
@@ -1296,6 +1299,56 @@ class Core:
             return {"ok": True, "cities": keep}
         return {"ok": True, "cities": cities}
 
+    # --- Голоса Piper «по кнопке» (вкладка «Голос») --------------------------
+    # Голоса не вкладываются в программу (по ~60 МБ каждый): владелец
+    # скачивает только нужные — пары мужской/женский для трёх языков.
+    def _piper_voices_dir(self) -> str:
+        cfg = self.state.get_json_setting("voice_config", {})
+        d = str(cfg.get("piper_voices_dir") or "").strip()
+        return d or str(APP_DIR.parent / "models" / "piper")
+
+    def piper_catalog_snapshot(self) -> dict:
+        d = self._piper_voices_dir()
+        return {"dir": d, "voices": piper_voices.catalog_snapshot(d)}
+
+    async def _piper_download(self, voice_id: str, ws) -> None:
+        """Скачивание голоса в фоне с прогрессом; каталог обновляется сам."""
+        if voice_id in self._piper_downloads:
+            await ws.send(json.dumps(
+                {"type": "piper-download", "id": voice_id,
+                 "state": "error", "error": "Этот голос уже скачивается"},
+                ensure_ascii=False))
+            return
+        self._piper_downloads.add(voice_id)
+        d = self._piper_voices_dir()
+        await self.broadcast({"type": "piper-download", "id": voice_id,
+                              "state": "started"})
+        loop = asyncio.get_running_loop()
+
+        def progress(pct: int) -> None:
+            asyncio.run_coroutine_threadsafe(
+                self.broadcast({"type": "piper-download", "id": voice_id,
+                                "state": "progress", "percent": pct}),
+                loop)
+
+        try:
+            res = await asyncio.to_thread(piper_voices.download_voice,
+                                          voice_id, d, progress)
+        finally:
+            self._piper_downloads.discard(voice_id)
+        if res.get("ok"):
+            await self.broadcast({"type": "piper-download", "id": voice_id,
+                                  "state": "done"})
+            snap = await asyncio.to_thread(self.piper_catalog_snapshot)
+            await self.broadcast({"type": "piper-voices", **snap})
+            # Список голосов в выпадающем списке должен обновиться сразу.
+            await self.broadcast({"type": "voice",
+                                  "voice": self.voice_statuses()})
+        else:
+            await self.broadcast({"type": "piper-download", "id": voice_id,
+                                  "state": "error",
+                                  "error": res.get("error", "Ошибка загрузки")})
+
     def answer_tool_confirmation(self, call_id: str, approved: bool) -> bool:
         """Ответ владельца на подтверждение умения (паттерн _task_confirm)."""
         future = self.tool_confirmations.get(call_id)
@@ -2038,6 +2091,12 @@ class Core:
                         str(data.get("country") or ""))
                     await ws.send(json.dumps({"type": "weather-watch", **res},
                                              ensure_ascii=False))
+                elif kind == "piper-voices":
+                    snap = await asyncio.to_thread(self.piper_catalog_snapshot)
+                    await ws.send(json.dumps({"type": "piper-voices", **snap},
+                                             ensure_ascii=False))
+                elif kind == "piper-download":
+                    await self._piper_download(str(data.get("id") or ""), ws)
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),

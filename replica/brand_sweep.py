@@ -40,6 +40,8 @@ ALLOWED_HOSTS = {
     # «Руки» релиза 1: бесплатные умения без ключей — погода (wttr.in)
     # и запасной поиск (DuckDuckGo HTML); основной поиск — свой SearXNG.
     "wttr.in", "html.duckduckgo.com",
+    # Голоса Piper «по кнопке»: открытый датасет rhasspy/piper-voices.
+    "huggingface.co",
 }
 # на github.com допускаются только свои репозитории и репозиторий методологии
 ALLOWED_GITHUB_PATHS = ("mentis-system/", "Jakeschincariol/replica-skill")
