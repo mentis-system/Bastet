@@ -303,6 +303,26 @@ def _web_search(state: State, query: str) -> dict:
     return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(results)}
 
 
+def _clean_for_speech(text: str) -> str:
+    """Чистит markdown и служебные знаки, чтобы голос не читал «звёздочки»,
+    «косые черты» и решётки. Применяется ТОЛЬКО к синтезу — в чат уходит
+    исходный текст."""
+    t = str(text or "")
+    t = re.sub(r"```.*?```", " … ", t, flags=re.S)        # блоки кода
+    t = re.sub(r"`([^`]*)`", r"\1", t)                    # код в строке
+    t = re.sub(r"\*\*([^*]*)\*\*", r"\1", t)              # жирный
+    t = re.sub(r"\*([^*]*)\*", r"\1", t)                  # курсив/звёздочки
+    t = re.sub(r"_{1,3}([^_]*)_{1,3}", r"\1", t)          # подчёркивания
+    t = re.sub(r"^#{1,6}\s*", "", t, flags=re.M)          # заголовки
+    t = re.sub(r"^\s*[-•]\s*", "", t, flags=re.M)         # маркеры списков
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)        # ссылки
+    t = t.replace("|", " ")
+    t = t.replace("/", " ")                               # косая черта
+    t = re.sub(r"\s*—\s*", ", ", t)                       # тире → пауза
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    return t.strip()
+
+
 def _tool_answer_from_summaries(results: list[str]) -> str:
     """Готовый ответ для демо-мозга: человеческая сводка по результатам."""
     if not results:
@@ -465,7 +485,10 @@ class Core:
         wav = b""
         provider = self.voices.get(self.active_voice_id)
         if provider and hasattr(provider, "synthesize"):
-            wav = await asyncio.to_thread(provider.synthesize, text) or b""
+            # Синтезируем очищенный текст: голос не должен читать
+            # «звёздочки» и «косые черты» из markdown.
+            wav = await asyncio.to_thread(
+                provider.synthesize, _clean_for_speech(text)) or b""
         if wav:
             return False, base64.b64encode(wav).decode("ascii")
         return True, ""
@@ -2278,6 +2301,15 @@ class Core:
                     # следующий вопрос прозвучит без имени.
                     if offline is not None:
                         offline.open_dialogue()
+                elif kind == "offline-speaking":
+                    # Клиент начал/закончил озвучивать ответ. Пока она
+                    # говорит, сессия слушает перебивания (эхо-фильтр по
+                    # тексту читаемого ответа).
+                    if offline is not None:
+                        if data.get("speaking"):
+                            offline.set_speaking(str(data.get("text") or ""))
+                        else:
+                            offline.clear_speaking()
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),

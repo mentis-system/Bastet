@@ -257,3 +257,26 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   recognizer: wake → command → dialog_open → follow-up without name →
   dialog_timeout) 10b PASS, full suite PASS; live probe on .venv312:
   offline-start → ready → offline-dialog-open → dialog_open(30 s) → stopped.
+- BARGE-IN + listening indicator + speech-text cleaning (owner round 3:
+  «1) mic button must be red while she listens; 2) she does not stop her
+  speech when I talk / call her name / say stop; 3) she reads out asterisks
+  and slashes») · 2026-12-27 · done · (1) Indicator: while offline ears are
+  active the mic button stays red (is-listening + aria-pressed), removed on
+  stop/error — the future avatar ring will reuse this state. (2) Barge-in:
+  the worklet no longer pauses during her speech (browser echoCancellation
+  handles her own voice); client sends `offline-speaking` {speaking, text}
+  at playback start/end; the session gains a speaking phase — finals are
+  compared with the words of the text being read (word-overlap ≥ 0.6 =
+  echo of her own voice → ignored), «стоп/хватит/молчи/замолчи/тише/
+  достаточно» → barge(stop) event → client silences TTS/audio without
+  opening the dialogue window; any other real phrase → barge(speech) →
+  silence + the phrase is processed as a new command (wake-word inside is
+  stripped). Short fragments (<3 meaningful words) without stop/wake are
+  ignored as noise/echo. (3) Speech cleaning: server-side
+  `_clean_for_speech` (code blocks, **, *, _, `, #, list bullets, links,
+  |, /, em-dash → comma) applied before Piper/pyttsx3 synthesis; the client
+  mirrors it in `cleanForSpeech` for browser TTS — chat display keeps the
+  original markdown. Tests: tools_smoke.py scenario 10c (fake recognizer:
+  echo ignored → «стоп» barge-stop → wake → command → new question barges
+  with kind=speech and is delivered) PASS, full suite PASS; live probe on
+  .venv312: ready → speaking phase (no crash) → stopped.
