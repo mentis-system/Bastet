@@ -455,6 +455,10 @@ let wakeEnabled = false;
 let wakeListening = false;
 let wakePaused = false;
 let wakeRecognition = null;
+// Имя услышано: идёт фаза команды — фоновый слушатель не перезапускаем,
+// пока движок распознавания полностью не отпустит микрофон (иначе Chrome
+// роняет новый экземпляр с «aborted» и режим гаснет через полсекунды).
+let wakeHandoff = false;
 
 function loadWakeSettings() {
   try {
@@ -544,10 +548,12 @@ function startWakeListener() {
     wakeListening = false;
     wakeRecognition = null;
     // Chrome завершает распознавание после тишины даже в continuous-режиме —
-    // перезапускаем с короткой паузой.
-    if (wakeEnabled && !wakePaused && !speakingNow && !listening) {
+    // перезапускаем с короткой паузой. Во время фазы команды (wakeHandoff)
+    // не перезапускаем: микрофон занят распознаванием команды.
+    if (wakeEnabled && !wakePaused && !speakingNow && !listening && !wakeHandoff) {
       setTimeout(() => {
-        if (wakeEnabled && !wakePaused && !speakingNow && !listening) {
+        if (wakeEnabled && !wakePaused && !speakingNow && !listening
+            && !wakeHandoff) {
           startWakeListener();
         }
       }, 400);
@@ -576,11 +582,21 @@ function pauseWakeForSpeech() {
 function resumeWakeAfterSpeech() {
   if (!wakeEnabled) return;
   wakePaused = false;
+  wakeHandoff = false;
   if (!speakingNow && !listening) startWakeListener();
 }
 
 function onWakeDetected(afterText) {
-  stopWakeListener();
+  // Останавливаем фоновый слушатель и помечаем фазу команды: движок Chrome
+  // освобождает микрофон не сразу, поэтому запуск следующего распознавания
+  // откладываем — иначе новый экземпляр падает с «aborted» и режим гаснет.
+  const old = wakeRecognition;
+  wakeListening = false;
+  wakeRecognition = null;
+  if (old) {
+    try { old.stop(); } catch (_) {}
+  }
+  wakeHandoff = true;
   wakeBeep();
   setWidgetState("listening");
   if (afterText && afterText.length >= 2) {
@@ -588,11 +604,22 @@ function onWakeDetected(afterText) {
     // — отправляем сразу, не дожидаясь отдельной команды.
     setMicStatus("Имя услышала — отправляю команду…");
     if (wsOpen()) ws.send(JSON.stringify({ type: "heard", text: afterText }));
+    // Запасной возврат к ожиданию имени, если озвучки не будет (голос выкл):
+    // когда она начнётся, pauseWakeForSpeech снимет слушатель сама.
+    setTimeout(() => {
+      wakeHandoff = false;
+      if (wakeEnabled && !wakePaused && !listening && !speakingNow) {
+        startWakeListener();
+      }
+    }, 2500);
     return;
   }
-  // Только имя: слушаем команду обычным механизмом распознавания.
-  setMicStatus("Слушаю команду…");
-  startListening();
+  // Только имя: через 400 мс (движок отпустил микрофон) слушаем команду.
+  setTimeout(() => {
+    wakeHandoff = false;
+    setMicStatus("Слушаю команду…");
+    startListening();
+  }, 400);
 }
 
 function toggleWake() {
@@ -1693,6 +1720,15 @@ function startListening() {
   if (!SR) {
     setMicStatus("Распознавание речи не поддерживается этим браузером (нужен Chrome/Edge) — пишите текстом.");
     return;
+  }
+  // Два экземпляра распознавания конфликтуют за микрофон — гасим фоновый
+  // слушатель имени, если он ещё жив (защита на случай гонки).
+  if (wakeListening) {
+    wakeListening = false;
+    if (wakeRecognition) {
+      try { wakeRecognition.stop(); } catch (_) {}
+      wakeRecognition = null;
+    }
   }
   recognition = new SR();
   recognition.lang = browserVoiceSettings.lang || "ru-RU";
