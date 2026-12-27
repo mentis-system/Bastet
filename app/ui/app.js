@@ -53,6 +53,8 @@ const els = {
   weatherWatchCountry: $("#weatherWatchCountry"),
   piperCatalog: $("#piperCatalog"),
   voskCatalog: $("#voskCatalog"),
+  offlineEarsBtn: $("#offlineEarsBtn"),
+  offlineEarsStatus: $("#offlineEarsStatus"),
   themeToggle: $("#themeToggle"),
   earsGrid: $("#earsGrid"),
   voiceGrid: $("#voiceGrid"),
@@ -253,6 +255,11 @@ let speakingNow = false;
 let listenEpoch = 0;
 let listenRetries = 0;
 let listenStartTs = 0;
+
+// Офлайн-слух (Vosk): микрофон → AudioWorklet → бинарные кадры WS → ядро.
+let offlineEars = null;    // {ctx, node, src, stream}
+let offlineActive = false;
+let offlineInfo = null;    // снимок ядра: {available, error, model}
 
 // --- LAN-режим: код доступа для телефона --------------------------------
 // Код приходит в ссылке (?token=...), хранится в sessionStorage и
@@ -672,6 +679,11 @@ function onWakeDetected(afterText) {
 }
 
 function toggleWake() {
+  if (offlineActive) {
+    setMicStatus("Офлайн-слух активен — wake-word работает через ядро. " +
+      "Выключи офлайн-слух (кнопка в «Слухе»), если нужен браузерный.");
+    return;
+  }
   wakeEnabled = !wakeEnabled;
   saveWakeSettings();
   setWakeUi();
@@ -1757,6 +1769,11 @@ function toggleListening() {
     stopListening();
     return;
   }
+  // Офлайн-слух активен — микрофон занят ядром; браузерный диктант не нужен.
+  if (offlineActive) {
+    setMicStatus("Офлайн-слух активен — просто скажи «Бастет», потом команду.");
+    return;
+  }
   // barge-in: starting to speak while the assistant is talking cancels speech
   if (speakingNow) bargeIn();
   listenRetries = 0; // новое действие владельца — счётчик повторов сброшен
@@ -2167,6 +2184,13 @@ function handleServerMessage(data) {
       renderProviders(data.providers || []);
       if (data.tasks) renderTaskList(data.tasks);
       if (data.tools) renderTools(data.tools.tools || []);
+      if (data.offline_ears) {
+        offlineInfo = data.offline_ears;
+        if (els.offlineEarsBtn) {
+          els.offlineEarsBtn.disabled = !offlineInfo.available;
+        }
+        if (!offlineInfo.available) updateOfflineEarsUi(offlineInfo.error);
+      }
       if (data.weather_city && els.weatherCity) els.weatherCity.value = data.weather_city;
       if (Array.isArray(data.weather_watch)) renderWeatherWatch(data.weather_watch);
       if (data.weather_geo) setWeatherGeoUi(true);
@@ -2343,6 +2367,26 @@ function handleServerMessage(data) {
     case "vosk-download":
       applyVoskDownloadState(data);
       break;
+    case "offline-ear": {
+      const ev = data.event || "";
+      if (ev === "ready") {
+        updateOfflineEarsUi("Офлайн-слух работает. Скажи «Бастет» — я услышу даже без интернета.");
+      } else if (ev === "wake") {
+        wakeBeep();
+        setWidgetState("listening");
+        updateOfflineEarsUi("Имя услышано — слушаю команду…");
+      } else if (ev === "partial") {
+        if (offlineActive) updateOfflineEarsUi("Слышу: «" + (data.text || "") + "»…");
+      } else if (ev === "command") {
+        updateOfflineEarsUi("Команда: «" + (data.text || "") + "»");
+      } else if (ev === "timeout") {
+        if (offlineActive) updateOfflineEarsUi("Жду имя «Бастет»…");
+      } else if (ev === "error") {
+        cleanupOfflineEars();
+        updateOfflineEarsUi(data.text || "Ошибка офлайн-слуха.");
+      }
+      break;
+    }
     case "tool-confirm":
       showToolConfirm(data);
       setWidgetState("speaking");
@@ -2872,6 +2916,102 @@ function applyVoskDownloadState(data, silent) {
     }
   }
 }
+
+// --- Офлайн-слух (Vosk): микрофон → AudioWorklet → бинарные кадры WS -------
+// Ядро распознаёт речь само (Vosk + wake-word «Бастет» в потоке) — браузерный
+// Web Speech в этом режиме не нужен и не конфликтует.
+function updateOfflineEarsUi(statusText) {
+  if (els.offlineEarsBtn) {
+    els.offlineEarsBtn.textContent = offlineActive
+      ? "Офлайн-слух: выкл" : "Офлайн-слух: вкл";
+    els.offlineEarsBtn.classList.toggle("is-active", offlineActive);
+  }
+  if (els.offlineEarsStatus && statusText !== undefined) {
+    els.offlineEarsStatus.textContent = statusText || "";
+  }
+}
+
+function cleanupOfflineEars() {
+  const o = offlineEars;
+  offlineEars = null;
+  offlineActive = false;
+  if (o) {
+    try { o.node.port.postMessage({ type: "stop" }); } catch (_) {}
+    try { o.src.disconnect(); } catch (_) {}
+    try { o.ctx.close(); } catch (_) {}
+    o.stream.getTracks().forEach((t) => t.stop());
+  }
+}
+
+async function startOfflineEars() {
+  if (offlineActive) return;
+  if (!wsOpen()) { updateOfflineEarsUi("Нет связи с ядром."); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    updateOfflineEarsUi("Браузер не даёт микрофон (нужен Chrome/Edge; страница — localhost или https).");
+    return;
+  }
+  if (!offlineInfo || !offlineInfo.available) {
+    updateOfflineEarsUi((offlineInfo && offlineInfo.error) ||
+      "Ядро ещё не подтвердило готовность Vosk — обнови страницу (Ctrl+F5).");
+    return;
+  }
+  updateOfflineEarsUi("Прошу микрофон…");
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (_) {
+    updateOfflineEarsUi("Микрофон не разрешён — офлайн-слух не включится.");
+    return;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  let ctx = null;
+  try { ctx = new Ctx({ sampleRate: 16000 }); } catch (_) { ctx = new Ctx(); }
+  try {
+    await ctx.audioWorklet.addModule("/pcm-worklet.js");
+  } catch (_) {
+    stream.getTracks().forEach((t) => t.stop());
+    updateOfflineEarsUi("Не удалось загрузить аудио-обработчик (/pcm-worklet.js).");
+    return;
+  }
+  const src = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, "pcm-capture");
+  node.port.onmessage = (e) => {
+    // Пока Бастет говорит — не отправляем звук: она не должна слышать себя.
+    if (speakingNow) return;
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(e.data);
+  };
+  src.connect(node);
+  offlineEars = { ctx, node, src, stream };
+  offlineActive = true;
+  // Браузерный слушатель имени уступает место ядру: один потребитель микрофона.
+  if (wakeListening) stopWakeListener();
+  ws.send(JSON.stringify({ type: "offline-start" }));
+  updateOfflineEarsUi("Офлайн-слух включается…");
+}
+
+function stopOfflineEars() {
+  if (!offlineActive) return;
+  offlineActive = false;
+  if (wsOpen()) ws.send(JSON.stringify({ type: "offline-stop" }));
+  cleanupOfflineEars();
+  updateOfflineEarsUi("Офлайн-слух выключен.");
+  if (wakeEnabled && !speakingNow) startWakeListener();
+}
+
+if (els.offlineEarsBtn) {
+  els.offlineEarsBtn.addEventListener("click", () => {
+    if (offlineActive) stopOfflineEars();
+    else startOfflineEars();
+  });
+}
+
+// Закрытие страницы/перезагрузка — остановить стриминг на ядре.
+window.addEventListener("beforeunload", () => {
+  if (offlineActive && ws && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify({ type: "offline-stop" })); } catch (_) {}
+  }
+});
 
 // --- Вкладка «Погода»: виджет сейчас/по часам/на неделю, мой город,
 //     геолокация, города наблюдения. Источник — wttr.in (без ключей). --------

@@ -37,6 +37,7 @@ from core import lan
 from core import tools as tools_mod
 from core import piper_voices
 from core import vosk_models
+from core import offline_ears
 
 import os
 
@@ -334,6 +335,10 @@ class Core:
         self._piper_downloads: set[str] = set()
         # Идущие загрузки моделей Vosk (защита от двойного клика).
         self._vosk_downloads: set[str] = set()
+        # Модель Vosk грузится один раз на сервер и шарится между всеми
+        # офлайн-сессиями слуха (KaldiRecognizer — на соединение).
+        self._vosk_model = None
+        self._vosk_model_path = ""
         # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
         # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
         self._provider_probes: list[tuple[str, object]] = []
@@ -1373,6 +1378,42 @@ class Core:
         d = self._vosk_models_base()
         return {"dir": d, "models": vosk_models.catalog_snapshot(d)}
 
+    def _offline_ears_info(self) -> dict:
+        """Что сказать UI про офлайн-слух: доступен ли Vosk и какая модель."""
+        ok, err = offline_ears.vosk_available()
+        if not ok:
+            return {"available": False, "error": err, "model": ""}
+        cfg = self.state.get_json_setting("voice_config", {})
+        configured = str(cfg.get("vosk_model_dir") or "").strip()
+        model_dir = configured if configured and Path(configured).is_dir() \
+            else vosk_models.find_installed_model(self._vosk_models_base())
+        if not model_dir:
+            return {"available": False,
+                    "error": ("Модель Vosk не найдена — скачайте её в списке "
+                              "«Доступные модели Vosk» ниже."),
+                    "model": ""}
+        return {"available": True, "error": "", "model": model_dir}
+
+    def _resolve_vosk_model(self):
+        """(модель, "") или (None, честная ошибка). Грузится один раз."""
+        ok, err = offline_ears.vosk_available()
+        if not ok:
+            return None, err
+        cfg = self.state.get_json_setting("voice_config", {})
+        configured = str(cfg.get("vosk_model_dir") or "").strip()
+        model_dir = ""
+        if configured and Path(configured).is_dir():
+            model_dir = configured
+        else:
+            model_dir = vosk_models.find_installed_model(self._vosk_models_base())
+        if not model_dir:
+            return None, ("Модель Vosk не найдена — скачайте её в «Слух» → "
+                          "«Доступные модели Vosk».")
+        if self._vosk_model is None or self._vosk_model_path != model_dir:
+            self._vosk_model = offline_ears.load_vosk_model(model_dir)
+            self._vosk_model_path = model_dir
+        return self._vosk_model, ""
+
     async def _vosk_download(self, model_id: str, ws) -> None:
         """Скачивание модели в фоне: прогресс, распаковка, автоподхват пути."""
         if model_id in self._vosk_downloads:
@@ -1832,6 +1873,7 @@ class Core:
                 "reminders": self._reminder_snapshot(),
                 "tasks": self._task_snapshot(),
                 "tools": self.tools_snapshot(),
+                "offline_ears": self._offline_ears_info(),
                 "weather_city": self.state.get_setting("weather_city", ""),
                 "weather_watch": self._weather_watch_list(),
                 "weather_geo": self.state.get_setting(
@@ -1839,7 +1881,27 @@ class Core:
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
+            # Офлайн-слух (Vosk): сессия на это соединение. Рабочий поток
+            # сессии шлёт события через emit и команды через on_command —
+            # оба планируются в этот event loop из другого потока.
+            offline = None
+            loop = asyncio.get_running_loop()
+
+            def _emit(payload: dict) -> None:
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(self.broadcast(payload)))
+
+            def _on_command(text: str) -> None:
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(
+                        self.handle_user_text(text, source="voice")))
+
             async for raw in ws:
+                # Бинарный кадр — PCM от микрофона браузера (офлайн-слух).
+                if isinstance(raw, (bytes, bytearray, memoryview)):
+                    if offline is not None:
+                        offline.feed(bytes(raw))
+                    continue
                 try:
                     data = json.loads(raw)
                 except ValueError:
@@ -2172,6 +2234,34 @@ class Core:
                                              ensure_ascii=False))
                 elif kind == "vosk-download":
                     await self._vosk_download(str(data.get("id") or ""), ws)
+                # --- Офлайн-слух (Vosk): стриминг микрофона в ядро --------
+                elif kind == "offline-start":
+                    model, err = await asyncio.to_thread(self._resolve_vosk_model)
+                    if model is None:
+                        await ws.send(json.dumps(
+                            {"type": "offline-ear", "event": "error",
+                             "text": err}, ensure_ascii=False))
+                    else:
+                        session = offline_ears.OfflineEarsSession(
+                            model, _emit, _on_command)
+                        try:
+                            session.start()
+                            offline = session
+                            await ws.send(json.dumps(
+                                {"type": "offline-ear", "event": "ready"},
+                                ensure_ascii=False))
+                        except Exception as exc:  # noqa: BLE001 — честная ошибка
+                            await ws.send(json.dumps(
+                                {"type": "offline-ear", "event": "error",
+                                 "text": f"Не удалось запустить Vosk: {exc}"},
+                                ensure_ascii=False))
+                elif kind == "offline-stop":
+                    if offline is not None:
+                        offline.stop()
+                        offline = None
+                    await ws.send(json.dumps(
+                        {"type": "offline-ear", "event": "stopped"},
+                        ensure_ascii=False))
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),
@@ -2182,6 +2272,8 @@ class Core:
         except Exception:
             pass
         finally:
+            if offline is not None:
+                offline.stop()
             self.clients.discard(ws)
 
 

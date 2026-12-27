@@ -213,3 +213,29 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   NOT mean offline listening works yet — there is still no browser-mic →
   server audio streaming pipeline; that is the next big voice-sprint step
   (offline wake-word + offline ears).
+- OFFLINE EARS pipeline (mic → WebSocket → Vosk + wake-word) · 2026-12-27 ·
+  done · The fix the owner approved after root-cause analysis: browser Web
+  Speech was a dead end for wake-word/offline (instance conflicts →
+  "aborted", internet required), and selecting Vosk never routed the mic
+  anywhere — the streaming pipeline simply did not exist (the orphaned
+  pcm-worklet.js was its only half-built piece). New `core/offline_ears.py`:
+  per-connection OfflineEarsSession — worker thread feeding Vosk
+  KaldiRecognizer with browser PCM frames, energy gate for silence
+  (saves CPU), Vosk endpointing (AcceptWaveform=True) cuts utterances,
+  state machine idle(wait «Бастет») → command(10 s timeout, extended while
+  speech is heard) → idle; fuzzy wake regex (catches «бастед», «баcтет»);
+  commands go through the normal handle_user_text(source="voice") path.
+  Server: binary WS frames routed to the session; `offline-start`/`offline-stop`;
+  Vosk model loaded once per server and shared; hello carries an honest
+  `offline_ears` availability info. UI: the orphaned pcm-worklet.js is now
+  wired up (with 48→16 kHz linear resampling fallback for browsers that
+  refuse a 16 kHz AudioContext), «Офлайн-слух: вкл» button in the Vosk card,
+  live status line (partial/wake/command/timeout), streaming pauses while
+  Bastet speaks (no self-hearing), manual mic button and browser wake-word
+  yield to the core (one mic consumer at a time), beforeunload stops the
+  session. Tests: tools_smoke.py scenario 10 (honest error without vosk
+  package, wake_extract unit checks, binary frame without session does not
+  crash) 10/10 PASS; live probe on .venv312 (vosk present): hello
+  available=True with the real model path, offline-start → ready (real
+  model load), silence frames absorbed, offline-stop → stopped, server
+  healthy afterwards. Mic path itself is owner-tested (live checklist).

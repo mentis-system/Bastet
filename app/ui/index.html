@@ -214,6 +214,15 @@
         <div id="voskCatalog" class="piper-catalog">
           <p class="muted">Загрузка списка моделей…</p>
         </div>
+        <h4 class="subhead">Офлайн-слух (Vosk):</h4>
+        <p class="muted">Микрофон идёт напрямую в ядро этого компьютера: Vosk распознаёт
+        речь без облака и без интернета, wake-word «Бастет» — тоже через ядро (скажи
+        «Бастет», потом команду — или команду одной фразой с именем). Во время ответа
+        Бастет стриминг замирает — она не слышит свой голос.</p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary btn-sm" id="offlineEarsBtn">Офлайн-слух: вкл</button>
+        </div>
+        <p class="mic-status muted" id="offlineEarsStatus" role="status"></p>
       </div>
 
       <div class="card voice-test-card">

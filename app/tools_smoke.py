@@ -253,6 +253,26 @@ async def main() -> int:
                 assert v_err["state"] == "error" and v_err["id"] == "xx-nope", v_err
                 print("9. каталог моделей Vosk: OK", flush=True)
 
+                # --- 10. офлайн-слух: честная ошибка + wake_extract ---------
+                # В тестовом venv (Python 3.14) пакета vosk нет — ядро
+                # обязано это честно сказать, а не падать.
+                await ws.send(json.dumps({"type": "offline-start"}))
+                oev = await _wait_kind(ws, "offline-ear")
+                assert oev["event"] == "error", oev
+                assert "vosk" in (oev.get("text") or "").lower(), oev
+                # Чистая функция извлечения имени — прямо из модуля.
+                from core.offline_ears import wake_extract
+                assert wake_extract("бастет запиши расход 40") == \
+                    (True, "запиши расход 40")
+                assert wake_extract("Бастет")[0] is True
+                assert wake_extract("привет, как дела") == (False, "")
+                # Бинарный кадр без сессии — не роняет сервер.
+                await ws.send(b"\x00\x00" * 64)
+                await ws.send(json.dumps({"type": "say", "text": "привет"}))
+                reply = await _wait_kind(ws, "reply")
+                assert reply.get("message"), reply
+                print("10. офлайн-слух: честная ошибка + wake_extract: OK", flush=True)
+
                 print("TOOLS SMOKE: PASS", flush=True)
 
     ticker = asyncio.create_task(core.reminder_loop())
