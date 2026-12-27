@@ -459,6 +459,11 @@ let wakeRecognition = null;
 // пока движок распознавания полностью не отпустит микрофон (иначе Chrome
 // роняет новый экземпляр с «aborted» и режим гаснет через полсекунды).
 let wakeHandoff = false;
+// Устойчивость фонового слушателя:
+let wakeRestartTimer = null;   // один перезапуск за раз (гонка = два экземпляра)
+let wakeRestartDelay = 500;    // мс; растёт, если экземпляр живёт меньше секунды
+let wakeLastStart = 0;         // когда стартовал текущий экземпляр
+let wakeCarry = { text: "", ts: 0 }; // хвост фразы: имя может прозвучать на стыке перезапусков
 
 function loadWakeSettings() {
   try {
@@ -501,16 +506,47 @@ function setWakeUi() {
   els.wakeToggle.classList.toggle("is-active", wakeEnabled);
 }
 
+// Нечёткое ловление имени: ASR пишет «Бастет» по-разному («бастед»,
+// «баcтет» с латинской c, «Вастет»…). Точное совпадение + мягкий regex,
+// чтобы имя не терялось из-за одной буквы.
+function wakeMatch(low) {
+  for (const w of WAKE_WORDS) {
+    const idx = low.indexOf(w);
+    if (idx >= 0) return { idx: idx, end: idx + w.length };
+  }
+  const ru = low.match(/б[аб][сc][тд][её][тд]/);
+  if (ru) return { idx: ru.index, end: ru.index + ru[0].length };
+  const en = low.match(/b[as][sc][te][eh][th]/);
+  if (en) return { idx: en.index, end: en.index + en[0].length };
+  return null;
+}
+
+function scheduleWakeRestart() {
+  // Один перезапуск за раз: два таймера = два экземпляра распознавания,
+  // а Chrome убивает второй — отсюда «секундное включение и выключение».
+  if (wakeRestartTimer) clearTimeout(wakeRestartTimer);
+  wakeRestartTimer = setTimeout(() => {
+    wakeRestartTimer = null;
+    if (wakeEnabled && !wakePaused && !speakingNow && !listening
+        && !wakeHandoff) {
+      startWakeListener();
+    }
+  }, wakeRestartDelay);
+}
+
 function startWakeListener() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR || wakeListening) return;
+  // wakeListening ставим СИНХРОННУЮ до start(): иначе второй вызов до
+  // onstart создаст второй экземпляр (гонка).
+  wakeListening = true;
+  wakeLastStart = Date.now();
   wakeRecognition = new SR();
   wakeRecognition.lang = browserVoiceSettings.lang || "ru-RU";
   wakeRecognition.interimResults = true;
   wakeRecognition.continuous = true;
   wakeRecognition.maxAlternatives = 1;
   wakeRecognition.onstart = () => {
-    wakeListening = true;
     if (!listening) setMicStatus("Жду имя «Бастет»…");
   };
   wakeRecognition.onresult = (ev) => {
@@ -520,15 +556,16 @@ function startWakeListener() {
         && ev.results[i][0].transcript || "").trim();
       if (t) text = (text ? text + " " : "") + t;
     }
-    const low = text.toLowerCase();
-    for (const w of WAKE_WORDS) {
-      const idx = low.indexOf(w);
-      if (idx >= 0) {
-        const after = text.slice(idx + w.length)
-          .replace(/^[\s,!.:;–—-]+/, "").trim();
-        onWakeDetected(after);
-        return;
-      }
+    // Имя могло прозвучать на стыке перезапусков — сканируем вместе с
+    // хвостом предыдущей фразы (если он свежий, младше 2.5 с).
+    const carryFresh = wakeCarry.text && (Date.now() - wakeCarry.ts) < 2500;
+    const scan = carryFresh ? wakeCarry.text + " " + text : text;
+    wakeCarry = { text: text.slice(-80), ts: Date.now() };
+    const low = scan.toLowerCase();
+    const m = wakeMatch(low);
+    if (m) {
+      const after = scan.slice(m.end).replace(/^[\s,!.:;–—-]+/, "").trim();
+      onWakeDetected(after);
     }
   };
   wakeRecognition.onerror = (ev) => {
@@ -542,30 +579,34 @@ function startWakeListener() {
         ? "Микрофон не найден — ожидание имени выключено."
         : "Микрофон запрещён — ожидание имени выключено. Нажмите «Имя: вкл» снова.");
     }
-    // no-speech/aborted/network: слушатель перезапустит onend.
+    // no-speech/aborted/network: перезапустит onend (с бэкоффом).
   };
   wakeRecognition.onend = () => {
     wakeListening = false;
     wakeRecognition = null;
-    // Chrome завершает распознавание после тишины даже в continuous-режиме —
-    // перезапускаем с короткой паузой. Во время фазы команды (wakeHandoff)
-    // не перезапускаем: микрофон занят распознаванием команды.
-    if (wakeEnabled && !wakePaused && !speakingNow && !listening && !wakeHandoff) {
-      setTimeout(() => {
-        if (wakeEnabled && !wakePaused && !speakingNow && !listening
-            && !wakeHandoff) {
-          startWakeListener();
-        }
-      }, 400);
-    }
+    // Chrome завершает распознавание после тишины даже в continuous-режиме.
+    // Если экземпляр прожил меньше 1.5 с — сервис «капризничает», увеличиваем
+    // паузу бэкоффом (до 2.5 с), чтобы не дёргать микрофон вхолостую.
+    const lived = Date.now() - wakeLastStart;
+    wakeRestartDelay = lived < 1500
+      ? Math.min(2500, wakeRestartDelay * 2)
+      : 500;
+    scheduleWakeRestart();
   };
   try {
     wakeRecognition.start();
-  } catch (_) {}
+  } catch (_) {
+    wakeListening = false;
+    scheduleWakeRestart();
+  }
 }
 
 function stopWakeListener() {
   wakeListening = false;
+  if (wakeRestartTimer) {
+    clearTimeout(wakeRestartTimer);
+    wakeRestartTimer = null;
+  }
   if (wakeRecognition) {
     try { wakeRecognition.stop(); } catch (_) {}
     wakeRecognition = null;
@@ -596,6 +637,9 @@ function onWakeDetected(afterText) {
   if (old) {
     try { old.stop(); } catch (_) {}
   }
+  // Имя уже обработано — чистим хвост фразы, иначе новое имя будет
+  // «ловиться» из carry ещё несколько секунд подряд.
+  wakeCarry = { text: "", ts: 0 };
   wakeHandoff = true;
   wakeBeep();
   setWidgetState("listening");
