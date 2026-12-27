@@ -181,3 +181,18 @@ One line per screen/step. Format: ID · date · status · what is missing · har
   unknown-model error) 9/9 PASS; live probe: ru model installed=True,
   vosk ears status connected with auto-detected path; all 3 URLs verified
   via urllib (200 + zip magic). check_ui.py OK, node --check OK.
+- WAKE-WORD «Бастет всегда на слуху» (owner request, browser contour) ·
+  2026-12-27 · done · Owner: listen not only on the mic button — wake when
+  called by name. Widget gains an «Имя: вкл/выкл» button (persisted in
+  localStorage `bastet-wake`, restored + auto-started on next load). A
+  separate continuous Web Speech listener waits for «бастет»/«bastet»; on
+  detection: soft sine beep (Web Audio, no voice), state «слушаю»; a
+  command in the same phrase («Бастет, запиши расход 40») is sent
+  immediately, a bare name starts the normal command recognition and after
+  the reply the listener returns to waiting. Self-wake impossible: the
+  listener pauses while Bastet speaks (browser or server audio) and
+  resumes after. Manual mic button pauses/resumes the listener (no double
+  recognition). Fatal mic errors disable waiting with an honest message;
+  Chrome ends continuous recognition after silence — the listener restarts
+  with a 400 ms delay. Checks: node --check OK, check_ui OK, tools_smoke
+  9/9 PASS. Mic cannot be automated — live checklist handed to the owner.

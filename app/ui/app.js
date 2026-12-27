@@ -16,6 +16,7 @@ const els = {
   micBtn: $("#micBtn"),
   micStatus: $("#micStatus"),
   speakToggle: $("#speakToggle"),
+  wakeToggle: $("#wakeToggle"),
   stopSpeakBtn: $("#stopSpeakBtn"),
   voiceWidgetHint: $("#voiceWidgetHint"),
   fab: $("#fab"),
@@ -422,8 +423,12 @@ function speak(text) {
     const v = (browserVoices || []).find((x) => x.name === s.voiceName);
     if (v) utter.voice = v;
   }
-  utter.onstart = () => { speakingNow = true; updateSpeakUI(); };
-  utter.onend = utter.onerror = () => { speakingNow = false; updateSpeakUI(); };
+  utter.onstart = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); };
+  utter.onend = utter.onerror = () => {
+    speakingNow = false;
+    updateSpeakUI();
+    resumeWakeAfterSpeech();
+  };
   window.speechSynthesis.speak(utter);
 }
 
@@ -437,6 +442,176 @@ function bargeIn() {
   stopSpeaking();
   if (wsOpen()) ws.send(JSON.stringify({ type: "interrupted" }));
   setWidgetState("idle");
+}
+
+// --- Wake-word: «Бастет всегда на слуху» (браузерный Web Speech) -------------
+// Отдельный фоновый слушатель ждёт имя; услышав его, Бастет просыпается
+// (тихий сигнал), принимает команду (она может быть в той же фразе, что и
+// имя) и снова засыпает в ожидание имени. Пока Бастет говорит сама, слушатель
+// на паузе — чтобы не просыпаться от собственного голоса.
+const BASTET_WAKE_KEY = "bastet-wake";
+const WAKE_WORDS = ["бастет", "bastet"];
+let wakeEnabled = false;
+let wakeListening = false;
+let wakePaused = false;
+let wakeRecognition = null;
+
+function loadWakeSettings() {
+  try {
+    const raw = localStorage.getItem(BASTET_WAKE_KEY);
+    if (raw) return Boolean((JSON.parse(raw) || {}).enabled);
+  } catch (_) {}
+  return false;
+}
+
+function saveWakeSettings() {
+  try {
+    localStorage.setItem(BASTET_WAKE_KEY, JSON.stringify({ enabled: wakeEnabled }));
+  } catch (_) {}
+}
+
+function wakeBeep() {
+  // Короткий сигнал «слушаю»: один мягкий тон, без голоса — чтобы не
+  // разбудить саму себя.
+  try {
+    const ctx = getAlarmCtx();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const t = ctx.currentTime;
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(988, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.12, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.2);
+  } catch (_) {}
+}
+
+function setWakeUi() {
+  if (!els.wakeToggle) return;
+  els.wakeToggle.textContent = wakeEnabled ? "Имя: вкл" : "Имя: выкл";
+  els.wakeToggle.classList.toggle("is-active", wakeEnabled);
+}
+
+function startWakeListener() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || wakeListening) return;
+  wakeRecognition = new SR();
+  wakeRecognition.lang = browserVoiceSettings.lang || "ru-RU";
+  wakeRecognition.interimResults = true;
+  wakeRecognition.continuous = true;
+  wakeRecognition.maxAlternatives = 1;
+  wakeRecognition.onstart = () => {
+    wakeListening = true;
+    if (!listening) setMicStatus("Жду имя «Бастет»…");
+  };
+  wakeRecognition.onresult = (ev) => {
+    let text = "";
+    for (let i = 0; i < ev.results.length; i++) {
+      const t = (ev.results[i] && ev.results[i][0]
+        && ev.results[i][0].transcript || "").trim();
+      if (t) text = (text ? text + " " : "") + t;
+    }
+    const low = text.toLowerCase();
+    for (const w of WAKE_WORDS) {
+      const idx = low.indexOf(w);
+      if (idx >= 0) {
+        const after = text.slice(idx + w.length)
+          .replace(/^[\s,!.:;–—-]+/, "").trim();
+        onWakeDetected(after);
+        return;
+      }
+    }
+  };
+  wakeRecognition.onerror = (ev) => {
+    const fatal = ["not-allowed", "service-not-allowed", "audio-capture"];
+    if (fatal.indexOf(ev.error) >= 0) {
+      wakeEnabled = false;
+      saveWakeSettings();
+      setWakeUi();
+      stopWakeListener();
+      setMicStatus(ev.error === "audio-capture"
+        ? "Микрофон не найден — ожидание имени выключено."
+        : "Микрофон запрещён — ожидание имени выключено. Нажмите «Имя: вкл» снова.");
+    }
+    // no-speech/aborted/network: слушатель перезапустит onend.
+  };
+  wakeRecognition.onend = () => {
+    wakeListening = false;
+    wakeRecognition = null;
+    // Chrome завершает распознавание после тишины даже в continuous-режиме —
+    // перезапускаем с короткой паузой.
+    if (wakeEnabled && !wakePaused && !speakingNow && !listening) {
+      setTimeout(() => {
+        if (wakeEnabled && !wakePaused && !speakingNow && !listening) {
+          startWakeListener();
+        }
+      }, 400);
+    }
+  };
+  try {
+    wakeRecognition.start();
+  } catch (_) {}
+}
+
+function stopWakeListener() {
+  wakeListening = false;
+  if (wakeRecognition) {
+    try { wakeRecognition.stop(); } catch (_) {}
+    wakeRecognition = null;
+  }
+}
+
+function pauseWakeForSpeech() {
+  if (wakeListening) {
+    wakePaused = true;
+    stopWakeListener();
+  }
+}
+
+function resumeWakeAfterSpeech() {
+  if (!wakeEnabled) return;
+  wakePaused = false;
+  if (!speakingNow && !listening) startWakeListener();
+}
+
+function onWakeDetected(afterText) {
+  stopWakeListener();
+  wakeBeep();
+  setWidgetState("listening");
+  if (afterText && afterText.length >= 2) {
+    // Команда прозвучала в той же фразе, что и имя («Бастет, запиши расход…»)
+    // — отправляем сразу, не дожидаясь отдельной команды.
+    setMicStatus("Имя услышала — отправляю команду…");
+    if (wsOpen()) ws.send(JSON.stringify({ type: "heard", text: afterText }));
+    return;
+  }
+  // Только имя: слушаем команду обычным механизмом распознавания.
+  setMicStatus("Слушаю команду…");
+  startListening();
+}
+
+function toggleWake() {
+  wakeEnabled = !wakeEnabled;
+  saveWakeSettings();
+  setWakeUi();
+  if (wakeEnabled) {
+    if (speakingNow) {
+      wakePaused = true;
+      setMicStatus("Буду ждать имя «Бастет» после ответа.");
+      return;
+    }
+    setMicStatus("Скажите «Бастет» — я проснусь.");
+    startWakeListener();
+  } else {
+    wakePaused = false;
+    stopWakeListener();
+    setMicStatus("");
+  }
 }
 
 // --- Бесплатный звук будильника (Web Audio API: без файлов и лицензий) ---
@@ -1508,6 +1683,8 @@ function toggleListening() {
   }
   // barge-in: starting to speak while the assistant is talking cancels speech
   if (speakingNow) bargeIn();
+  // Ручной микрофон не должен спорить с фоном ожидания имени.
+  if (wakeListening) pauseWakeForSpeech();
   startListening();
 }
 
@@ -1586,6 +1763,8 @@ function stopListening() {
     recognition = null;
   }
   if (els.orb.classList.contains("orb-listening")) setWidgetState("idle");
+  // Команда обработана (или микрофон выключен) — снова ждём имя.
+  if (wakeEnabled && !wakePaused && !speakingNow) startWakeListener();
 }
 
 els.micBtn.addEventListener("click", toggleListening);
@@ -1605,6 +1784,13 @@ els.speakToggle.addEventListener("click", () => {
   updateSpeakUI();
 });
 els.stopSpeakBtn.addEventListener("click", bargeIn);
+if (els.wakeToggle) els.wakeToggle.addEventListener("click", toggleWake);
+
+// Wake-word: восстанавливаем выбор владельца и, если он включён, сразу
+// встаём на имя (если браузер запретит микрофон — честно скажем и выключимся).
+wakeEnabled = loadWakeSettings();
+setWakeUi();
+if (wakeEnabled) startWakeListener();
 
 els.earsConfigForm.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1898,8 +2084,12 @@ function handleServerMessage(data) {
       const b64 = data.data || "";
       if (!b64) break;
       const audio = new Audio("data:audio/wav;base64," + b64);
-      audio.onplaying = () => { speakingNow = true; updateSpeakUI(); };
-      audio.onended = audio.onerror = () => { speakingNow = false; updateSpeakUI(); };
+      audio.onplaying = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); };
+      audio.onended = audio.onerror = () => {
+        speakingNow = false;
+        updateSpeakUI();
+        resumeWakeAfterSpeech();
+      };
       audio.play().catch(() => { speakingNow = false; updateSpeakUI(); });
       break;
     }
