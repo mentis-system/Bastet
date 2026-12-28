@@ -19,13 +19,16 @@ import json
 import mimetypes
 import re
 import shutil
+import subprocess
 import threading
 import time
 import urllib.parse
+from typing import Optional
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from websockets.asyncio.server import serve
+from websockets.asyncio.client import connect as ws_connect
 from websockets.http11 import Response
 from websockets.datastructures import Headers  # noqa: F401  (re-exported for tests)
 
@@ -54,6 +57,11 @@ LAN_ENABLED = os.getenv("BASTET_LAN", "0") not in ("0", "", "false", "no")
 LAN_HOST = os.getenv("BASTET_LAN_HOST", "0.0.0.0")
 LAN_PORT = int(os.getenv("BASTET_LAN_PORT", str(PORT + 1)))
 LAN_TLS = os.getenv("BASTET_LAN_TLS", "1") not in ("0", "", "false", "no")
+# Речевой сервер (отдельный процесс, порты 8090 по умолчанию).
+SPEECH_SERVER_HOST = os.getenv("SPEECH_SERVER_HOST", "127.0.0.1")
+SPEECH_SERVER_PORT = int(os.getenv("SPEECH_SERVER_PORT", "8095"))
+SPEECH_SERVER_URL = f"http://{SPEECH_SERVER_HOST}:{SPEECH_SERVER_PORT}"
+SPEECH_SERVER_AUTO_START = os.getenv("SPEECH_SERVER_AUTO_START", "1") not in ("0", "", "false", "no")
 
 # Multi-currency money (F04): amounts are stored per record in minor units
 # of their own currency; different currencies are never summed together.
@@ -359,6 +367,9 @@ class Core:
         # офлайн-сессиями слуха (KaldiRecognizer — на соединение).
         self._vosk_model = None
         self._vosk_model_path = ""
+        # Речевой сервер (отдельный процесс): subprocess + флаг доступности.
+        self._speech_server_proc: Optional[subprocess.Popen] = None
+        self._speech_available = False
         # Кэш сетевых проб провайдеров (локальный рантайм, BYOK): без него
         # каждое подключение к WebSocket ждало бы пробы и стопорило сервер.
         self._provider_probes: list[tuple[str, object]] = []
@@ -464,7 +475,187 @@ class Core:
                 "voices_dir": cfg.get("piper_voices_dir", ""),
                 "voice": cfg.get("piper_voice", ""),
             },
+            "speech_server": {
+                "url": SPEECH_SERVER_URL,
+                "available": self._speech_available,
+            },
         }
+
+    # --- Речевой сервер (отдельный процесс) --------------------------------
+
+    def start_speech_server(self) -> None:
+        """Запускает speech_server.py как отдельный subprocess, если ещё не запущен."""
+        if self._speech_server_proc is not None:
+            return  # уже запущен
+        if not SPEECH_SERVER_AUTO_START:
+            return
+        speech_server_path = APP_DIR / "core" / "speech_server.py"
+        if not speech_server_path.is_file():
+            return
+        env = dict(os.environ)
+        env["SPEECH_HOST"] = SPEECH_SERVER_HOST
+        env["SPEECH_PORT"] = str(SPEECH_SERVER_PORT)
+        env["SPEECH_VOSK_DIR"] = env.get("SPEECH_VOSK_DIR", "")
+        env["SPEECH_PIPER_DIR"] = env.get("SPEECH_PIPER_DIR", "")
+        self._speech_server_proc = subprocess.Popen(
+            [sys.executable, str(speech_server_path)],
+            env=env,
+            cwd=str(APP_DIR),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        print(f"[core] речевой сервер запущен (PID {self._speech_server_proc.pid})",
+              flush=True)
+
+    def stop_speech_server(self) -> None:
+        """Останавливает subprocess речевого сервера."""
+        if self._speech_server_proc is not None:
+            try:
+                self._speech_server_proc.terminate()
+                self._speech_server_proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                try:
+                    self._speech_server_proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._speech_server_proc = None
+            print("[core] речевой сервер остановлен", flush=True)
+
+    async def is_speech_available(self) -> bool:
+        """Проверяет доступность речевого сервера через HTTP /health."""
+        import urllib.request
+
+        def _check() -> bool:
+            try:
+                req = urllib.request.Request(f"{SPEECH_SERVER_URL}/health")
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    return resp.status == 200
+            except Exception:  # noqa: BLE001
+                return False
+
+        result = await asyncio.to_thread(_check)
+        self._speech_available = result
+        return result
+
+    async def speech_stt(self, pcm: bytes) -> dict:
+        """Отправляет PCM на речевой сервер /stt, возвращает {"ok", "text", "final"}."""
+        import urllib.request
+        import json as _json
+
+        def _post() -> dict:
+            try:
+                req = urllib.request.Request(
+                    f"{SPEECH_SERVER_URL}/stt",
+                    data=pcm,
+                    method="POST",
+                    headers={"Content-Type": "application/octet-stream"},
+                )
+                with urllib.request.urlopen(req, timeout=10.0) as resp:
+                    return _json.loads(resp.read().decode("utf-8"))
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+
+        result = await asyncio.to_thread(_post)
+        if not result.get("ok"):
+            self._speech_available = False
+        return result
+
+    async def speech_tts(self, text: str, voice: str = "", voices_dir: str = "") -> bytes:
+        """Отправляет текст на речевой сервер /tts, возвращает WAV байты."""
+        import urllib.request
+        import json as _json
+        payload = _json.dumps({"text": text, "voice": voice, "voices_dir": voices_dir}).encode("utf-8")
+
+        def _post() -> bytes:
+            try:
+                req = urllib.request.Request(
+                    f"{SPEECH_SERVER_URL}/tts",
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=30.0) as resp:
+                    return resp.read()
+            except Exception as exc:  # noqa: BLE001
+                return b""
+
+        result = await asyncio.to_thread(_post)
+        if not result:
+            self._speech_available = False
+        return result
+
+    def speech_ws_url(self) -> str:
+        """Возвращает WS URL для потокового STT."""
+        ws_scheme = "ws" if SPEECH_SERVER_URL.startswith("http://") else "wss"
+        return f"{ws_scheme}://{SPEECH_SERVER_HOST}:{SPEECH_SERVER_PORT}/stt/stream"
+
+    async def _speech_reader(self, speech_ws, browser_ws) -> None:
+        """Читает события из речевого сервера и шлёт их в браузерный WS.
+
+        Запускается как фоновая задача при offline-start с речевым сервером.
+        """
+        import json as _json
+        try:
+            async for raw in speech_ws:
+                try:
+                    data = _json.loads(raw)
+                except ValueError:
+                    continue
+                event = data.get("event", "")
+                text = data.get("text", "")
+                if event == "command":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear",
+                             "event": "command", "text": text},
+                            ensure_ascii=False))
+                    await self.handle_user_text(text, source="voice")
+                elif event == "wake":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear", "event": "wake",
+                             "text": text,
+                             "partial": data.get("partial", False)},
+                            ensure_ascii=False))
+                elif event == "partial":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear",
+                             "event": "partial", "text": text},
+                            ensure_ascii=False))
+                elif event == "stopped":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear", "event": "stopped"},
+                            ensure_ascii=False))
+                    return
+                elif event == "error":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear",
+                             "event": "error", "text": text},
+                            ensure_ascii=False))
+                    return
+                elif event == "dialog_open":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear",
+                             "event": "dialog_open",
+                             "seconds": data.get("seconds", 30)},
+                            ensure_ascii=False))
+                elif event in ("dialog_timeout", "timeout"):
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear", "event": event},
+                            ensure_ascii=False))
+                elif event == "ignored":
+                    await browser_ws.send(
+                        _json.dumps(
+                            {"type": "offline-ear",
+                             "event": "ignored", "text": text},
+                            ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            pass
 
     async def _reply_audio_payload(self, text: str) -> tuple[bool, str]:
         """Prepare speech for a reply. Returns (speak_flag, audio_b64).
@@ -479,6 +670,19 @@ class Core:
             return False, ""
         if self.active_voice_id == "browser":
             return True, ""
+        # Если речевой сервер доступен — synthesizем через него (вынесенный
+        # процесс, не конкурирует за CPU с ядром). Иначе — локальный Piper/pyttsx3.
+        await self.is_speech_available()
+        if self._speech_available:
+            cfg = self.state.get_json_setting("voice_config", {})
+            wav = await self.speech_tts(
+                _clean_for_speech(text),
+                voice=cfg.get("piper_voice", ""),
+                voices_dir=cfg.get("piper_voices_dir", ""),
+            )
+            if wav:
+                return False, base64.b64encode(wav).decode("ascii")
+            # Речевой сервер не смог синтезировать — фолбэк на локальный.
         # Server-side voice (piper / pyttsx3): synthesize now. If it works we
         # send audio and tell the client NOT to use browser TTS; if synthesis
         # fails (missing package/model) we fall back to the browser voice.
@@ -1918,6 +2122,8 @@ class Core:
             # сессии шлёт события через emit и команды через on_command —
             # оба планируются в этот event loop из другого потока.
             offline = None
+            proxy_task: Optional[asyncio.Task] = None  # прокси в речевой сервер
+            speech_ws = None  # WS соединение с речевым сервером
             loop = asyncio.get_running_loop()
 
             def _emit(payload: dict) -> None:
@@ -1932,7 +2138,12 @@ class Core:
             async for raw in ws:
                 # Бинарный кадр — PCM от микрофона браузера (офлайн-слух).
                 if isinstance(raw, (bytes, bytearray, memoryview)):
-                    if offline is not None:
+                    if speech_ws is not None:
+                        try:
+                            await speech_ws.send(bytes(raw))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    elif offline is not None:
                         offline.feed(bytes(raw))
                     continue
                 try:
@@ -2269,7 +2480,11 @@ class Core:
                     await self._vosk_download(str(data.get("id") or ""), ws)
                 # --- Офлайн-слух (Vosk): стриминг микрофона в ядро --------
                 elif kind == "offline-start":
-                    model, err = await asyncio.to_thread(self._resolve_vosk_model)
+                    # Локальный Vosk (старое поведение).
+                    # Речевой сервер подключается отдельно при первом офлайн-старте,
+                    # если он запущен (см. speech_ws ниже).
+                    model, err = await asyncio.to_thread(
+                        self._resolve_vosk_model)
                     if model is None:
                         await ws.send(json.dumps(
                             {"type": "offline-ear", "event": "error",
@@ -2284,7 +2499,7 @@ class Core:
                             await ws.send(json.dumps(
                                 {"type": "offline-ear", "event": "ready"},
                                 ensure_ascii=False))
-                        except Exception as exc:  # noqa: BLE001 — честная ошибка
+                        except Exception as exc:  # noqa: BLE001
                             await ws.send(json.dumps(
                                 {"type": "offline-ear", "event": "error",
                                  "text": f"Не удалось запустить Vosk: {exc}"},
@@ -2293,6 +2508,15 @@ class Core:
                     if offline is not None:
                         offline.stop()
                         offline = None
+                    if speech_ws is not None:
+                        try:
+                            await speech_ws.send(
+                                json.dumps({"type": "stop"},
+                                           ensure_ascii=False))
+                            await speech_ws.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        speech_ws = None
                     await ws.send(json.dumps(
                         {"type": "offline-ear", "event": "stopped"},
                         ensure_ascii=False))
@@ -2301,6 +2525,13 @@ class Core:
                     # следующий вопрос прозвучит без имени.
                     if offline is not None:
                         offline.open_dialogue()
+                    elif speech_ws is not None:
+                        try:
+                            await speech_ws.send(
+                                json.dumps({"type": "dialog-open"},
+                                           ensure_ascii=False))
+                        except Exception:  # noqa: BLE001
+                            pass
                 elif kind == "tool-confirm-answer":
                     ok = self.answer_tool_confirmation(
                         str(data.get("id") or ""),
@@ -2313,6 +2544,11 @@ class Core:
         finally:
             if offline is not None:
                 offline.stop()
+            if speech_ws is not None:
+                try:
+                    await speech_ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
             self.clients.discard(ws)
 
 
@@ -2496,6 +2732,11 @@ async def http_handler(core: Core, request, connection=None,
 async def main() -> None:
     core = Core()
 
+    # Запуск речевого сервера как отдельного процесса (если автозапуск включён).
+    core.start_speech_server()
+    # Проверка доступности речевого сервера (не блокирует старт ядра).
+    asyncio.create_task(core.is_speech_available())
+
     async def handler(ws):
         await core.handle_ws(ws)
 
@@ -2518,6 +2759,7 @@ async def main() -> None:
         try:
             await server.serve_forever()
         finally:
+            core.stop_speech_server()
             ticker.cancel()
             warmup.cancel()
             if lan_task is not None:

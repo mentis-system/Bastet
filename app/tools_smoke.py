@@ -273,19 +273,18 @@ async def main() -> int:
                     assert oev["event"] == "error", oev
                     assert "vosk" in (oev.get("text") or "").lower(), oev
                 # Чистая функция извлечения имени — прямо из модуля.
-                # VoskSmall не знает редкое «Бастет» и слышит его по-разному;
-                # regex ловит семейство (живой зонд Piper→Vosk): баскет,
-                # бастер, бастиет, вастет, пастет — но НЕ баскетбол/мастер.
+                # Wake-word «Kora» (Кора) — короткое, одинаково слышимое
+                # на ES/EN/RU. Regex ловит variantes: кора, кара, kora,
+                # k0ra, kera — но НЕ корабль/карате/сamarca.
                 from core.offline_ears import wake_extract
-                assert wake_extract("бастет запиши расход 40") == \
+                assert wake_extract("кора запиши расход 40") == \
                     (True, "запиши расход 40")
-                assert wake_extract("Бастет")[0] is True
+                assert wake_extract("Кора")[0] is True
                 assert wake_extract("привет, как дела") == (False, "")
-                for variant in ("баскет", "бастер", "бастиет", "вастет",
-                                "пастет", "bastet"):
+                for variant in ("кара", "кора", "kora", "k0ra", "kera"):
                     assert wake_extract(variant)[0] is True, variant
-                for false_wake in ("баскетбол", "мастер", "мастерская",
-                                   "кастет", "паспорт", "раз два три"):
+                for false_wake in ("корабль", "карате", "сamarca", "микроскоп",
+                                   "раз два три"):
                     assert wake_extract(false_wake)[0] is False, false_wake
                 # Бинарный кадр без сессии — не роняет сервер.
                 await ws.send(b"\x00\x00" * 64)
@@ -322,7 +321,7 @@ async def main() -> int:
                 sess = OfflineEarsSession(
                     None, events.append, cmds.append,
                     rec_factory=lambda: _FakeRec([
-                        (True, "бастет"), (True, "что там"),
+                        (True, "кора"), (True, "что там"),
                         (True, "а ещё вопрос")]),
                     command_timeout=0.3, dialog_timeout=0.3)
                 sess.start()
@@ -386,8 +385,8 @@ async def main() -> int:
                 sess4 = OfflineEarsSession(
                     None, events4.append, cmds4.append,
                     rec_factory=lambda: _FakeRec2([
-                        ("partial", "бастет"),   # partial-wake (idle)
-                        ("final", "бастет"),     # имя-в-команде → не доставляется
+                        ("partial", "кора"),     # partial-wake (idle)
+                        ("final", "кора"),       # имя-в-команде → не доставляется
                         ("final", "шум"),        # одиночный обрывок → не доставляется
                         ("final", "какая погода"),  # 2 слова → доставляется
                     ]),
