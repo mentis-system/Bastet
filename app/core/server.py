@@ -1553,7 +1553,7 @@ class Core:
 
     @staticmethod
     def _tool_question(call: dict) -> str:
-        """Человеческий вопрос: что именно собирается сделать Бастет."""
+        """Человеческий вопрос: что именно собирается сделать Kora."""
         name = call.get("name", "")
         args = call.get("arguments") or {}
         if name == "money_add":

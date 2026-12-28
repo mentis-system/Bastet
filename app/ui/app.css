@@ -942,7 +942,7 @@ a:hover { text-decoration: underline; }
   color: var(--color-accent-strong);
 }
 
-/* Wake-word: кнопка «Имя: вкл» подсвечена, когда Бастет на слуху */
+/* Wake-word: кнопка «Имя: вкл» подсвечена, когда Kora на слуху */
 .voice-widget-actions .btn.is-active {
   border-color: var(--color-accent-strong);
   color: var(--color-accent-strong);

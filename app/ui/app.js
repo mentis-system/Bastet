@@ -476,13 +476,13 @@ function bargeIn() {
   setWidgetState("idle");
 }
 
-// --- Wake-word: «Бастет всегда на слуху» (браузерный Web Speech) -------------
-// Отдельный фоновый слушатель ждёт имя; услышав его, Бастет просыпается
+// --- Wake-word: «Kora всегда на слуху» (браузерный Web Speech) -------------
+// Отдельный фоновый слушатель ждёт имя; услышав его, Kora просыпается
 // (тихий сигнал), принимает команду (она может быть в той же фразе, что и
-// имя) и снова засыпает в ожидание имени. Пока Бастет говорит сама, слушатель
+// имя) и снова засыпает в ожидание имени. Пока Kora говорит сама, слушатель
 // на паузе — чтобы не просыпаться от собственного голоса.
-const BASTET_WAKE_KEY = "bastet-wake";
-const WAKE_WORDS = ["бастет", "bastet"];
+const KORA_WAKE_KEY = "kora-wake";
+const WAKE_WORDS = ["kora", "кора"];
 let wakeEnabled = false;
 let wakeListening = false;
 let wakePaused = false;
@@ -499,7 +499,7 @@ let wakeCarry = { text: "", ts: 0 }; // хвост фразы: имя может
 
 function loadWakeSettings() {
   try {
-    const raw = localStorage.getItem(BASTET_WAKE_KEY);
+    const raw = localStorage.getItem(KORA_WAKE_KEY);
     if (raw) return Boolean((JSON.parse(raw) || {}).enabled);
   } catch (_) {}
   return false;
@@ -507,7 +507,7 @@ function loadWakeSettings() {
 
 function saveWakeSettings() {
   try {
-    localStorage.setItem(BASTET_WAKE_KEY, JSON.stringify({ enabled: wakeEnabled }));
+    localStorage.setItem(KORA_WAKE_KEY, JSON.stringify({ enabled: wakeEnabled }));
   } catch (_) {}
 }
 
@@ -538,17 +538,17 @@ function setWakeUi() {
   els.wakeToggle.classList.toggle("is-active", wakeEnabled);
 }
 
-// Нечёткое ловление имени: ASR пишет «Бастет» по-разному («бастед»,
-// «баcтет» с латинской c, «Вастет»…). Точное совпадение + мягкий regex,
+// Нечёткое ловление имени: ASR пишет «Kora» по-разному («кора», «кара»,
+// «kora», «k0ra»…). Точное совпадение + мягкий regex,
 // чтобы имя не терялось из-за одной буквы.
 function wakeMatch(low) {
   for (const w of WAKE_WORDS) {
     const idx = low.indexOf(w);
     if (idx >= 0) return { idx: idx, end: idx + w.length };
   }
-  const ru = low.match(/б[аб][сc][тд][её][тд]/);
+  const ru = low.match(/к[оа][рр][аа]/);
   if (ru) return { idx: ru.index, end: ru.index + ru[0].length };
-  const en = low.match(/b[as][sc][te][eh][th]/);
+  const en = low.match(/k[o0q]r[ae]/);
   if (en) return { idx: en.index, end: en.index + en[0].length };
   return null;
 }
@@ -579,7 +579,7 @@ function startWakeListener() {
   wakeRecognition.continuous = true;
   wakeRecognition.maxAlternatives = 1;
   wakeRecognition.onstart = () => {
-    if (!listening) setMicStatus("Жду имя «Бастет»…");
+    if (!listening) setMicStatus("Жду имя «Kora»…");
   };
   wakeRecognition.onresult = (ev) => {
     let text = "";
@@ -676,7 +676,7 @@ function onWakeDetected(afterText) {
   wakeBeep();
   setWidgetState("listening");
   if (afterText && afterText.length >= 2) {
-    // Команда прозвучала в той же фразе, что и имя («Бастет, запиши расход…»)
+    // Команда прозвучала в той же фразе, что и имя («Kora, запиши расход…»)
     // — отправляем сразу, не дожидаясь отдельной команды.
     setMicStatus("Имя услышала — отправляю команду…");
     if (wsOpen()) ws.send(JSON.stringify({ type: "heard", text: afterText }));
@@ -710,10 +710,10 @@ function toggleWake() {
   if (wakeEnabled) {
     if (speakingNow) {
       wakePaused = true;
-      setMicStatus("Буду ждать имя «Бастет» после ответа.");
+      setMicStatus("Буду ждать имя «Kora» после ответа.");
       return;
     }
-    setMicStatus("Скажите «Бастет» — я проснусь.");
+    setMicStatus("Скажите «Kora» — я проснусь.");
     startWakeListener();
   } else {
     wakePaused = false;
@@ -1698,7 +1698,7 @@ async function loadPhonePair() {
       phoneEls.copy.hidden = true;
       phoneEls.cert.hidden = true;
       phoneEls.status.textContent = "Доступ с телефона выключен. Включите его при запуске "
-        + "Бастет (ключ BASTET_LAN=1) — тогда появится код подключения.";
+        + "Kora (ключ BASTET_LAN=1) — тогда появится код подключения.";
       return;
     }
     phoneEls.qr.innerHTML = data.qr_svg || "";
@@ -1707,7 +1707,7 @@ async function loadPhonePair() {
     phoneEls.qrWrap.hidden = false;
     phoneEls.copy.hidden = false;
     phoneEls.cert.hidden = !(data.ca_pem && data.scheme === "https");
-    phoneEls.status.textContent = "Бастет на компьютере ждёт телефон: "
+    phoneEls.status.textContent = "Kora на компьютере ждёт телефон: "
       + (data.scheme || "https") + "://" + (data.ip || "") + ":" + (data.port || "");
   } catch (_) {
     phoneEls.status.textContent = "";
@@ -1777,7 +1777,7 @@ els.nav.addEventListener("click", (e) => {
 });
 
 els.fab.addEventListener("click", () => {
-  showView("chat", "Диалог с Бастет");
+  showView("chat", "Диалог с Kora");
   els.composerInput.focus();
 });
 
@@ -1809,7 +1809,7 @@ function toggleListening() {
   }
   // Офлайн-слух активен — микрофон занят ядром; браузерный диктант не нужен.
   if (offlineActive) {
-    setMicStatus("Офлайн-слух активен — просто скажи «Бастет», потом команду.");
+    setMicStatus("Офлайн-слух активен — просто скажи «Kora», потом команду.");
     return;
   }
   // barge-in: starting to speak while the assistant is talking cancels speech
@@ -2413,7 +2413,7 @@ function handleServerMessage(data) {
     case "offline-ear": {
       const ev = data.event || "";
       if (ev === "ready") {
-        updateOfflineEarsUi("Офлайн-слух работает. Скажи «Бастет» — я услышу даже без интернета.");
+        updateOfflineEarsUi("Офлайн-слух работает. Скажи «Kora» — я услышу даже без интернета.");
       } else if (ev === "wake") {
         wakeBeep();
         setWidgetState("listening");
@@ -2423,14 +2423,14 @@ function handleServerMessage(data) {
       } else if (ev === "command") {
         updateOfflineEarsUi("Команда: «" + (data.text || "") + "»");
       } else if (ev === "timeout") {
-        if (offlineActive) updateOfflineEarsUi("Жду имя «Бастет»…");
+        if (offlineActive) updateOfflineEarsUi("Жду имя «Kora»…");
       } else if (ev === "dialog_open") {
         if (offlineActive) {
           updateOfflineEarsUi("Отвечаю — слушаю следующий вопрос (" +
             (data.seconds || 30) + " с, продлевается, пока говоришь)…");
         }
       } else if (ev === "dialog_timeout") {
-        if (offlineActive) updateOfflineEarsUi("Жду имя «Бастет»…");
+        if (offlineActive) updateOfflineEarsUi("Жду имя «Kora»…");
       } else if (ev === "error") {
         cleanupOfflineEars();
         updateOfflineEarsUi(data.text || "Ошибка офлайн-слуха.");
@@ -2968,7 +2968,7 @@ function applyVoskDownloadState(data, silent) {
 }
 
 // --- Офлайн-слух (Vosk): микрофон → AudioWorklet → бинарные кадры WS -------
-// Ядро распознаёт речь само (Vosk + wake-word «Бастет» в потоке) — браузерный
+// Ядро распознаёт речь само (Vosk + wake-word «Kora» в потоке) — браузерный
 // Web Speech в этом режиме не нужен и не конфликтует.
 function updateOfflineEarsUi(statusText) {
   if (els.offlineEarsBtn) {
@@ -3038,7 +3038,7 @@ async function startOfflineEars() {
   const src = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, "pcm-capture");
   node.port.onmessage = (e) => {
-    // Пока Бастет говорит — не отправляем звук: она не должна слышать себя.
+    // Пока Kora говорит — не отправляем звук: она не должна слышать себя.
     if (speakingNow) return;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(e.data);
   };
@@ -3580,7 +3580,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hashView = (location.hash || "").replace("#", "");
   if (["chat", "brain", "voice", "planner", "finance-personal", "memory", "reminders"].includes(hashView)) {
     const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные", memory: "Память и душа", reminders: "Напоминания" };
-    showView(hashView, titles[hashView] || "Диалог с Бастет");
+    showView(hashView, titles[hashView] || "Диалог с Kora");
   }
   els.evDate.value = isoDay(new Date());
   selectedDay = isoDay(new Date());

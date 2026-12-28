@@ -230,7 +230,7 @@ test.describe('Bastet sidebar restructure', () => {
     expect(manifest.ok()).toBeTruthy();
     expect(manifest.headers()['content-type']).toContain('application/manifest+json');
     const manifestData = await manifest.json();
-    expect(manifestData.name).toContain('Бастет');
+    expect(manifestData.name).toContain('Kora');
     expect(manifestData.display).toBe('standalone');
     expect(manifestData.icons.length).toBeGreaterThanOrEqual(2);
 

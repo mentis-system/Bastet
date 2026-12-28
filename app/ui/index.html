@@ -22,7 +22,7 @@
       <span class="brand-name">Bastet</span>
     </div>
     <nav class="nav" id="nav">
-      <button type="button" class="nav-item is-active" data-view="chat">Диалог с Бастет</button>
+      <button type="button" class="nav-item is-active" data-view="chat">Диалог с Kora</button>
 
       <span class="nav-group-title">Планировщик</span>
       <button type="button" class="nav-item" data-view="planner">Календарь</button>
@@ -61,7 +61,7 @@
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Устройства">Устройства</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Серверы">Серверы</button>
       <button type="button" class="nav-item" data-view="phone">Подключение</button>
-      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Идеи Бастет">Идеи Бастет</button>
+      <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Идеи Kora">Идеи Kora</button>
 
       <span class="nav-group-title">Знания</span>
       <button type="button" class="nav-item" data-view="memory">Память и душа</button>
@@ -90,7 +90,7 @@
 
   <main class="main">
     <header class="topbar">
-      <h1 class="topbar-title" id="viewTitle">Диалог с Бастет</h1>
+      <h1 class="topbar-title" id="viewTitle">Диалог с Kora</h1>
       <span class="badge" id="activeBrainBadge">мозг: демо</span>
     </header>
 
@@ -105,7 +105,7 @@
             <div class="voice-widget-actions">
               <button type="button" class="btn btn-ghost btn-sm" id="speakToggle">Озвучка: вкл</button>
               <button type="button" class="btn btn-ghost btn-sm" id="wakeToggle"
-                      title="Бастет слушает имя «Бастет» и просыпается на него">Имя: выкл</button>
+                      title="Kora слушает имя «Kora» и просыпается на него">Имя: выкл</button>
               <button type="button" class="btn btn-ghost btn-sm" id="stopSpeakBtn" hidden>Стоп</button>
             </div>
           </div>
@@ -217,9 +217,9 @@
         </div>
         <h4 class="subhead">Офлайн-слух (Vosk):</h4>
         <p class="muted">Микрофон идёт напрямую в ядро этого компьютера: Vosk распознаёт
-        речь без облака и без интернета, wake-word «Бастет» — тоже через ядро (скажи
-        «Бастет», потом команду — или команду одной фразой с именем). Во время ответа
-        Бастет стриминг замирает — она не слышит свой голос.</p>
+        речь без облака и без интернета, wake-word «Kora» — тоже через ядро (скажи
+        «Kora», потом команду — или команду одной фразой с именем). Во время ответа
+        Kora стриминг замирает — она не слышит свой голос.</p>
         <div class="actions">
           <button type="button" class="btn btn-primary btn-sm" id="offlineEarsBtn">Офлайн-слух: вкл</button>
         </div>
@@ -289,7 +289,7 @@
             <label for="cfgPyttsx3Volume">Громкость: <span id="cfgPyttsx3VolumeVal">1.0</span></label>
             <input id="cfgPyttsx3Volume" type="range" min="0.1" max="1" step="0.1" value="1.0">
             <label for="cfgPyttsx3Phrase">Фраза для проверки</label>
-            <input id="cfgPyttsx3Phrase" type="text" placeholder="Bastet на связи. Проверка голоса." value="Bastet на связи. Проверка голоса.">
+            <input id="cfgPyttsx3Phrase" type="text" placeholder="Kora на связи. Проверка голоса." value="Kora на связи. Проверка голоса.">
           </div>
           <div class="actions">
             <button type="submit" class="btn btn-primary">Сохранить настройки</button>
@@ -328,7 +328,7 @@
             <label for="bvVolume">Громкость: <span id="bvVolumeVal">1.0</span></label>
             <input id="bvVolume" type="range" min="0" max="1" step="0.1" value="1">
             <label for="bvPhrase">Фраза для проверки</label>
-            <input id="bvPhrase" type="text" placeholder="Bastet на связи. Проверка голоса.">
+            <input id="bvPhrase" type="text" placeholder="Kora на связи. Проверка голоса.">
             <label class="check-row"><input id="bvInterim" type="checkbox"> Показывать промежуточный текст при диктовке</label>
             <label class="check-row"><input id="bvAutoSend" type="checkbox"> После распознавания сразу отправлять помощнику</label>
           </div>
@@ -353,7 +353,7 @@
 
     <!-- S10 память и душа (F05): заметки с историей, душа и конституция -->
     <section class="view" id="view-memory" aria-label="Память и душа">
-      <p class="view-lead">Что Бастет помнит о вас, дневник изменений, душа и конституция.
+      <p class="view-lead">Что Kora помнит о вас, дневник изменений, душа и конституция.
       Записи не правятся задним числом: исправление — новая запись, старая остаётся в истории.
       В диалоге работает: «запомни …» и «что помнишь / как менялось».</p>
 
@@ -401,8 +401,8 @@
 
       <div class="card config-card">
         <h3 class="card-title">Душа и конституция</h3>
-        <p class="muted">Душа — характер и тон Бастет. Конституция — правила, которым она следует всегда.
-        Оба текста Бастет учитывает в каждом ответе. Сохраняются на этом устройстве.</p>
+        <p class="muted">Душа — характер и тон Kora. Конституция — правила, которым она следует всегда.
+        Оба текста Kora учитывает в каждом ответе. Сохраняются на этом устройстве.</p>
         <form id="soulForm">
           <div class="field">
             <label for="soulText">Душа</label>
@@ -548,7 +548,7 @@
           <form id="newTaskForm">
             <div class="field">
               <label for="newTaskGoal">Цель задачи</label>
-              <textarea id="newTaskGoal" rows="4" maxlength="2000" placeholder="Например: сделай презентацию про Bastet на 6 слайдов"></textarea>
+              <textarea id="newTaskGoal" rows="4" maxlength="2000" placeholder="Например: сделай презентацию про Kora на 6 слайдов"></textarea>
             </div>
             <div class="field">
               <label for="newTaskProject">Путь к проекту (опционально)</label>
@@ -659,7 +659,7 @@
           <p class="muted">Скажите голосом или нажмите ▶ — фраза уйдёт ассистенту.</p>
           <div class="try-cards">
             <div class="try-card">
-              <p>«Сделай презентацию про Bastet на 6 слайдов»</p>
+              <p>«Сделай презентацию про Kora на 6 слайдов»</p>
               <span class="muted">→ презентация в браузере, листается стрелками</span>
               <button type="button" class="btn btn-ghost btn-sm try-btn" data-try="presentation">▶</button>
             </div>
@@ -828,7 +828,7 @@
           <div class="phone-qr-wrap" id="phoneQrWrap" hidden>
             <div id="phoneQr" class="phone-qr" role="img" aria-label="QR-код для подключения телефона"></div>
             <div class="phone-qr-side">
-              <p class="muted">Наведите камеру телефона на код — откроется Бастет.</p>
+              <p class="muted">Наведите камеру телефона на код — откроется Kora.</p>
               <p class="phone-url" id="phoneUrl"></p>
               <p class="muted" id="phoneTokenLabel"></p>
             </div>
@@ -845,7 +845,7 @@
           <li>Первый раз отсканируйте код и подтвердите в Chrome предупреждение
             о сертификате — без этого не будет ни микрофона, ни офлайн-режима.</li>
           <li>В Chrome откройте меню и выберите «Установить приложение» —
-            Бастет появится на домашнем экране телефона.</li>
+            Kora появится на домашнем экране телефона.</li>
           <li>Дальше работает как обычное приложение: диалог, календарь, деньги,
             память, напоминания и задачи.</li>
         </ol>

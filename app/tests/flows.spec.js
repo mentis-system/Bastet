@@ -46,10 +46,10 @@ test.describe('F01 разговор', () => {
     watchErrors(page, errors);
     await freshApp(page);
 
-    await page.locator('#composerInput').fill('Привет, Бастет');
+    await page.locator('#composerInput').fill('Привет, Kora');
     await page.locator('#sendBtn').click();
 
-    await expect(page.locator('#messages .msg-user')).toContainText('Привет, Бастет', { timeout: 10000 });
+    await expect(page.locator('#messages .msg-user')).toContainText('Привет, Kora', { timeout: 10000 });
     await expect(page.locator('#composerInput')).toHaveValue('');
     // the core answers or honestly reports a failure — the turn must finish
     await expect(page.locator('#messages .msg-assistant, #messages .msg-error').first())
