@@ -1630,8 +1630,8 @@ function collectionConfig(providerId) {
     byok_url: v("cfgByokUrl"),
     byok_key: v("cfgByokKey"),
     byok_model: v("cfgByokModel"),
-    searxng_url: v("cfgSearxngUrl"),
   };
+  if (providerId === "searxng") return { searxng_url: v("cfgSearxngUrl") };
   if (providerId === "local") return { local_url: v("cfgLocalUrl") || "http://127.0.0.1:11434" };
   return {};
 }

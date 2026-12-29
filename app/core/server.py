@@ -1496,6 +1496,11 @@ class Core:
         self.state.set_json_setting("tools_config", cfg)
         return {"ok": True, **self.tools_snapshot()}
 
+    def set_searxng_url(self, url: str) -> dict:
+        """Сохраняет URL экземпляра SearXNG для поиска в интернете."""
+        self.state.set_setting("searxng_url", (url or "").strip())
+        return {"ok": True}
+
     # --- Вкладка «Погода» (тот же wttr.in, что и умение «Руки») -------------
     WEATHER_CACHE_SECONDS = 900.0  # 15 минут: wttr.in не дёргаем на каждый взгляд
 
@@ -2552,6 +2557,11 @@ class Core:
                                              ensure_ascii=False))
                 elif kind == "vosk-download":
                     await self._vosk_download(str(data.get("id") or ""), ws)
+                elif kind == "searxng":
+                    res = await asyncio.to_thread(
+                        self.set_searxng_url, str(data.get("url") or ""))
+                    await ws.send(json.dumps({"type": "searxng", **res},
+                                              ensure_ascii=False))
                 # --- Офлайн-слух (Vosk): стриминг микрофона в ядро --------
                 elif kind == "offline-start":
                     # Локальный Vosk (старое поведение).
