@@ -368,6 +368,9 @@ class Core:
         # офлайн-сессиями слуха (KaldiRecognizer — на соединение).
         self._vosk_model = None
         self._vosk_model_path = ""
+        # Диалоговое окно после ответа: можно задать следующий вопрос без имени.
+        # storing deadline (epoch seconds). 0 = не в диалоге.
+        self._dialogue_deadline: float = 0.0
         # Речевой сервер (отдельный процесс): subprocess + флаг доступности.
         self._speech_server_proc: Optional[subprocess.Popen] = None
         self._speech_available = False
@@ -1632,6 +1635,10 @@ class Core:
             pass
         return offline_ears.DIALOG_TIMEOUT_SEC
 
+    def _dialogue_active(self) -> bool:
+        """Есть ли сейчас открытое диалоговое окно (можно задать вопрос без имени)."""
+        return time.time() <= self._dialogue_deadline
+
     def _resolve_vosk_model(self):
         """(модель, "") или (None, честная ошибка). Грузится один раз."""
         ok, err = offline_ears.vosk_available()
@@ -2013,7 +2020,8 @@ class Core:
             if audio_b64:
                 await self.broadcast({"type": "audio", "format": "wav",
                                       "sample_rate": 22050, "data": audio_b64})
-            await self.broadcast({"type": "state", "state": "idle"})
+            await self.broadcast({"type": "state", "state": "dialogue"})
+            self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
             return
         intent = self._memory_intent(text)
         if intent is not None:
@@ -2067,7 +2075,8 @@ class Core:
             if audio_b64:
                 await self.broadcast({"type": "audio", "format": "wav",
                                       "sample_rate": 22050, "data": audio_b64})
-            await self.broadcast({"type": "state", "state": "idle"})
+            await self.broadcast({"type": "state", "state": "dialogue"})
+            self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
             return
         saved = self.state.add_message("assistant", reply.text, reply.provider)
         speak_flag, audio_b64 = await self._reply_audio_payload(reply.text)
@@ -2079,7 +2088,8 @@ class Core:
         if audio_b64:
             await self.broadcast({"type": "audio", "format": "wav",
                                   "sample_rate": 22050, "data": audio_b64})
-        await self.broadcast({"type": "state", "state": "idle"})
+        await self.broadcast({"type": "state", "state": "dialogue"})
+        self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
 
     async def warm_provider_statuses(self) -> None:
         """Держать кэш сетевых проб провайдеров свежим в фоне.

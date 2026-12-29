@@ -250,6 +250,8 @@ let speakEnabled = true;
 let listening = false;
 let recognition = null;
 let speakingNow = false;
+// Диалоговое окно после ответа: можно задать следующий вопрос без имени Kora.
+let dialogueMode = false;
 // Устойчивость распознавания команды: epoch отсекает обработчики мёртвых
 // экземпляров, повторы тихо перезапускают «секундно умершее» распознавание.
 let listenEpoch = 0;
@@ -460,6 +462,11 @@ function speak(text) {
     updateSpeakUI();
     resumeWakeAfterSpeech();
     sendDialogOpen();
+    // Диалог: после ответа автоматически слушаем следующий вопрос без имени.
+    if (dialogueMode && !offlineActive) {
+      dialogueMode = false;
+      setTimeout(() => startListening(), 600);
+    }
   };
   window.speechSynthesis.speak(utter);
 }
@@ -467,6 +474,7 @@ function speak(text) {
 function stopSpeaking() {
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   speakingNow = false;
+  dialogueMode = false;
   updateSpeakUI();
 }
 
@@ -2242,6 +2250,17 @@ function handleServerMessage(data) {
       break;
     case "user":
       addMessage(data.message);
+      break;
+    case "state":
+      // Сервер присылает state: "dialogue" после ответа — можно задать
+      // следующий вопрос без имени Kora. Включаем автоматическое прослушивание.
+      if (data.state === "dialogue") {
+        dialogueMode = true;
+        setWidgetState("dialogue");
+      } else if (data.state === "idle") {
+        dialogueMode = false;
+        setWidgetState("idle");
+      }
       break;
     case "reply":
       addMessage({ ...data.message, model: data.model });
