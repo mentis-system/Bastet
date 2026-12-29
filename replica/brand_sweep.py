@@ -40,8 +40,8 @@ ALLOWED_HOSTS = {
     "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
     "www.w3.org", "w3.org",
     # «Руки» релиза 1: бесплатные умения без ключей — погода (wttr.in)
-    # и запасной поиск (DuckDuckGo HTML); основной поиск — свой SearXNG.
-    "wttr.in", "html.duckduckgo.com",
+    # и запасной поиск (DuckDuckGo HTML + Instant Answer API); основной поиск — свой SearXNG.
+    "wttr.in", "html.duckduckgo.com", "api.duckduckgo.com",
     # Голоса Piper «по кнопке»: открытый датасет rhasspy/piper-voices.
     "huggingface.co",
     # Модели Vosk «по кнопке»: официальный сайт Vosk (Apache 2.0).

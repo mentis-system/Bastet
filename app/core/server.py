@@ -262,10 +262,12 @@ def _weather_detail(location: str) -> dict:
 
 
 def _web_search(state: State, query: str) -> dict:
-    """Поиск: свой SearXNG (настройка searxng_url) или DuckDuckGo HTML."""
+    """Поиск: свой SearXNG (настройка searxng_url) или DuckDuckGo."""
     query = (query or "").strip()
     if not query:
         return {"ok": False, "summary": "Пустой запрос"}
+
+    # 1. Собственный SearXNG, если задан.
     searxng = state.get_setting("searxng_url", "").strip().rstrip("/")
     if searxng:
         url = searxng + "/search?" + _urlparse.urlencode(
@@ -282,22 +284,52 @@ def _web_search(state: State, query: str) -> dict:
             return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(lines)}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "summary": f"SearXNG не ответил: {exc}"}
-    # DuckDuckGo HTML — запасной вариант без ключа и настройки.
-    url = "https://html.duckduckgo.com/html/?" + _urlparse.urlencode({"q": query})
-    req = _urlreq.Request(url, headers={
-        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                       "AppleWebKit/537.36")})
+
+    # 2. DuckDuckGo Instant Answer API (JSON — надёжнее HTML).
     try:
+        url = ("https://api.duckduckgo.com/?" + _urlparse.urlencode({
+            "q": query, "format": "json", "no_html": "1", "no_redirect": "1"}))
+        req = _urlreq.Request(url, headers={
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36")})
+        with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        abstract = data.get("AbstractText", "").strip()
+        related = data.get("RelatedTopics") or []
+        lines = []
+        if abstract:
+            lines.append(abstract[:500])
+        for item in related[:4]:
+            if isinstance(item, dict):
+                t = (item.get("Text") or "").strip()
+                u = (item.get("FirstURL") or "").strip()
+                if t and u:
+                    lines.append(f"- {t[:200]}: {u}")
+        if lines:
+            return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(lines[:6])}
+    except Exception:  # noqa: BLE001 — пробуем HTML fallback ниже
+        pass
+
+    # 3. DuckDuckGo HTML — запасной вариант (верстка меняется, парсим осторожно).
+    try:
+        url = "https://html.duckduckgo.com/html/?" + _urlparse.urlencode({"q": query})
+        req = _urlreq.Request(url, headers={
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36")})
         with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
             html = resp.read().decode("utf-8", errors="replace")
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "summary": f"Поиск не ответил: {exc}"}
     import html as _html
     results = []
+    # Актуальные селекторы DuckDuckGo: result__a, result__title, .web-result .result__a
     for m in re.finditer(
-            r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html):
+            r'class="(?:result__a|result__title)[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+            html):
         href = _html.unescape(m.group(1))
         title = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+        if not title:
+            continue
         # Ссылки DDG — редиректы //duckduckgo.com/l/?uddg=<url>
         if "uddg=" in href:
             parsed = _urlparse.urlparse(
@@ -307,9 +339,16 @@ def _web_search(state: State, query: str) -> dict:
             results.append(f"- {title}: {href}")
         if len(results) >= 6:
             break
-    if not results:
-        return {"ok": True, "summary": "Ничего не найдено"}
-    return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(results)}
+    if results:
+        return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(results)}
+    # Если и HTML пуст — пробуем извлечь текст ответа из Abstract (если есть).
+    abstract_match = re.search(
+        r'<div class="result__snippet"[^>]*>(.*?)</div>', html, re.S)
+    if abstract_match:
+        snippet = _html.unescape(re.sub(r"<[^>]+>", " ", abstract_match.group(1))).strip()
+        if snippet:
+            return {"ok": True, "summary": snippet[:500]}
+    return {"ok": True, "summary": "Ничего не найдено"}
 
 
 def _clean_for_speech(text: str) -> str:
@@ -1639,7 +1678,8 @@ class Core:
         """Явный запрос на поиск в интернете: возвращает запрос или None."""
         low = text.lower()
         triggers = ("найди", "поищи", "поиск", "курс", "цена", "стоимость",
-                    "интернете", "в инете", "гугли", "what is", "price of")
+                    "сколько", "интернете", "в инете", "гугли", "what is",
+                    "price of", "сколько стоит", "сколько стоит")
         if not any(t in low for t in triggers):
             return None
         # Убираем триггерные слова, оставляем суть запроса
