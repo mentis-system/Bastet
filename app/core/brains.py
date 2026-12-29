@@ -72,13 +72,18 @@ BYOK_PRESETS: dict[str, dict] = {
         # Бесплатный доступ через Nvidia NIM (integrate.api.nvidia.com).
         # Ключ пользователь вставляет сам: build.nvidia.com → Get API Keys.
         # nemotron-3.5-lightning НЕ поддерживает tool calling (поиск в интернете).
-        # Список моделей подтягивается от оператора при проверке ключа (как в VS Code),
-        # жесткие прописи в коде не делаем.
+        # Для поиска выберите модель с tool calling (например, openai/gpt-4o-mini).
+        # Полный список моделей подтягивается от Nvidia при проверке ключа.
         "label": "Nvidia (бесплатно)",
         "base_url": "https://integrate.api.nvidia.com/v1",
         "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
-        "suggested_models": [],
-        "key_hint": "Ключ из build.nvidia.com → Get API Keys (бесплатный тариф). Список моделей подтянется автоматически после проверки ключа. Для поиска в интернете выберите модель, поддерживающую tool calling, и настройте свой SearXNG ниже.",
+        "suggested_models": [
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "nvidia/nemotron-3.5-decision-8b",
+            "nvidia/nemotron-3.5-embed-8b",
+        ],
+        "key_hint": "Ключ из build.nvidia.com → Get API Keys (бесплатный тариф). Нажмите «Проверить ключ» — подтянется полный список моделей Nvidia. Для поиска в интернете выберите модель, поддерживающую tool calling, и настройте SearXNG ниже.",
         "needs_key": True,
     },
     "ollama": {
