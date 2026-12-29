@@ -1635,6 +1635,21 @@ class Core:
             pass
         return offline_ears.DIALOG_TIMEOUT_SEC
 
+    def _search_intent(self, text: str) -> str | None:
+        """Явный запрос на поиск в интернете: возвращает запрос или None."""
+        low = text.lower()
+        triggers = ("найди", "поищи", "поиск", "курс", "цена", "стоимость",
+                    "интернете", "в инете", "гугли", "what is", "price of")
+        if not any(t in low for t in triggers):
+            return None
+        # Убираем триггерные слова, оставляем суть запроса
+        q = low
+        for t in ("найди", "поищи", "поиск", "в интернете", "в инете", "гугли",
+                  "курс", "цена", "стоимость", "what is", "price of"):
+            q = q.replace(t, " ").strip()
+        q = q.strip(" :—-")
+        return q or None
+
     def _dialogue_active(self) -> bool:
         """Есть ли сейчас открытое диалоговое окно (можно задать вопрос без имени)."""
         return time.time() <= self._dialogue_deadline
@@ -2078,6 +2093,14 @@ class Core:
             await self.broadcast({"type": "state", "state": "dialogue"})
             self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
             return
+        # Если модель не вызвала web_search, но пользователь просит поиск —
+        # делаем поиск сами и подмешиваем результат в ответ (fallback для
+        # моделей без поддержки tool calls, например nemotron).
+        search_q = self._search_intent(text)
+        if search_q:
+            search_res = await asyncio.to_thread(self._web_search, self.state, search_q)
+            if search_res.get("ok") and search_res.get("summary"):
+                reply.text = (reply.text or "").rstrip() + "\n\n" + search_res["summary"]
         saved = self.state.add_message("assistant", reply.text, reply.provider)
         speak_flag, audio_b64 = await self._reply_audio_payload(reply.text)
         await self.broadcast({"type": "state", "state": "speaking"})
