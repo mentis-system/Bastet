@@ -261,95 +261,6 @@ def _weather_detail(location: str) -> dict:
         return {"ok": False, "city": location, "summary": "Не понял ответ погоды"}
 
 
-def _web_search(state: State, query: str) -> dict:
-    """Поиск: свой SearXNG (настройка searxng_url) или DuckDuckGo."""
-    query = (query or "").strip()
-    if not query:
-        return {"ok": False, "summary": "Пустой запрос"}
-
-    # 1. Собственный SearXNG, если задан.
-    searxng = state.get_setting("searxng_url", "").strip().rstrip("/")
-    if searxng:
-        url = searxng + "/search?" + _urlparse.urlencode(
-            {"q": query, "format": "json"})
-        req = _urlreq.Request(url, headers={"User-Agent": "Bastet/1.0"})
-        try:
-            with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
-                data = json.loads(resp.read().decode("utf-8"))
-            items = data.get("results") or []
-            lines = [f"- {r.get('title', '?')}: {r.get('url', '')}"
-                     for r in items[:6]]
-            if not lines:
-                return {"ok": True, "summary": "Ничего не найдено"}
-            return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(lines)}
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "summary": f"SearXNG не ответил: {exc}"}
-
-    # 2. DuckDuckGo Instant Answer API (JSON — надёжнее HTML).
-    try:
-        url = ("https://api.duckduckgo.com/?" + _urlparse.urlencode({
-            "q": query, "format": "json", "no_html": "1", "no_redirect": "1"}))
-        req = _urlreq.Request(url, headers={
-            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                           "AppleWebKit/537.36")})
-        with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        abstract = data.get("AbstractText", "").strip()
-        related = data.get("RelatedTopics") or []
-        lines = []
-        if abstract:
-            lines.append(abstract[:500])
-        for item in related[:4]:
-            if isinstance(item, dict):
-                t = (item.get("Text") or "").strip()
-                u = (item.get("FirstURL") or "").strip()
-                if t and u:
-                    lines.append(f"- {t[:200]}: {u}")
-        if lines:
-            return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(lines[:6])}
-    except Exception:  # noqa: BLE001 — пробуем HTML fallback ниже
-        pass
-
-    # 3. DuckDuckGo HTML — запасной вариант (верстка меняется, парсим осторожно).
-    try:
-        url = "https://html.duckduckgo.com/html/?" + _urlparse.urlencode({"q": query})
-        req = _urlreq.Request(url, headers={
-            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                           "AppleWebKit/537.36")})
-        with _urlreq.urlopen(req, timeout=15) as resp:  # noqa: S310
-            html = resp.read().decode("utf-8", errors="replace")
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "summary": f"Поиск не ответил: {exc}"}
-    import html as _html
-    results = []
-    # Актуальные селекторы DuckDuckGo: result__a, result__title, .web-result .result__a
-    for m in re.finditer(
-            r'class="(?:result__a|result__title)[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
-            html):
-        href = _html.unescape(m.group(1))
-        title = _html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
-        if not title:
-            continue
-        # Ссылки DDG — редиректы //duckduckgo.com/l/?uddg=<url>
-        if "uddg=" in href:
-            parsed = _urlparse.urlparse(
-                "https:" + href if href.startswith("//") else href)
-            href = (_urlparse.parse_qs(parsed.query).get("uddg") or [href])[0]
-        if title and href:
-            results.append(f"- {title}: {href}")
-        if len(results) >= 6:
-            break
-    if results:
-        return {"ok": True, "summary": "Результаты поиска:\n" + "\n".join(results)}
-    # Если и HTML пуст — пробуем извлечь текст ответа из Abstract (если есть).
-    abstract_match = re.search(
-        r'<div class="result__snippet"[^>]*>(.*?)</div>', html, re.S)
-    if abstract_match:
-        snippet = _html.unescape(re.sub(r"<[^>]+>", " ", abstract_match.group(1))).strip()
-        if snippet:
-            return {"ok": True, "summary": snippet[:500]}
-    return {"ok": True, "summary": "Ничего не найдено"}
-
 
 def _clean_for_speech(text: str) -> str:
     """Чистит markdown и служебные знаки, чтобы голос не читал «звёздочки»,
@@ -1496,10 +1407,6 @@ class Core:
         self.state.set_json_setting("tools_config", cfg)
         return {"ok": True, **self.tools_snapshot()}
 
-    def set_searxng_url(self, url: str) -> dict:
-        """Сохраняет URL экземпляра SearXNG для поиска в интернете."""
-        self.state.set_setting("searxng_url", (url or "").strip())
-        return {"ok": True, "url": self.state.get_setting("searxng_url", "")}
 
     # --- Вкладка «Погода» (тот же wttr.in, что и умение «Руки») -------------
     WEATHER_CACHE_SECONDS = 900.0  # 15 минут: wttr.in не дёргаем на каждый взгляд
@@ -1679,22 +1586,6 @@ class Core:
             pass
         return offline_ears.DIALOG_TIMEOUT_SEC
 
-    def _search_intent(self, text: str) -> str | None:
-        """Явный запрос на поиск в интернете: возвращает запрос или None."""
-        low = text.lower()
-        triggers = ("найди", "поищи", "поиск", "курс", "цена", "стоимость",
-                    "сколько", "интернете", "в инете", "гугли", "what is",
-                    "price of", "сколько стоит", "сколько стоит")
-        if not any(t in low for t in triggers):
-            return None
-        # Убираем триггерные слова, оставляем суть запроса
-        q = low
-        for t in ("найди", "поищи", "поиск", "в интернете", "в инете", "гугли",
-                  "курс", "цена", "стоимость", "what is", "price of"):
-            q = q.replace(t, " ").strip()
-        q = q.strip(" :—-")
-        return q or None
-
     def _dialogue_active(self) -> bool:
         """Есть ли сейчас открытое диалоговое окно (можно задать вопрос без имени)."""
         return time.time() <= self._dialogue_deadline
@@ -1849,8 +1740,6 @@ class Core:
             return f"Посчитать: {args.get('expression', '')}?"
         if name == "weather":
             return f"Посмотреть погоду: {args.get('city', '')}?"
-        if name == "web_search":
-            return f"Поискать в интернете: {args.get('query', '')}?"
         spec = tools_mod.TOOLS.get(name)
         return f"Разрешить умение «{spec.title if spec else name}»?"
 
@@ -1964,8 +1853,6 @@ class Core:
                         "weather_geo_enabled", "") == "1":
                     city = self.state.get_setting("weather_geo_coords", "").strip()
                 return _weather_now(city)
-            if name == "web_search":
-                return _web_search(self.state, str(args.get("query") or ""))
             return {"ok": False, "summary": f"Неизвестное умение: {name}"}
         except Exception as exc:  # noqa: BLE001 — умение не роняет сервер
             return {"ok": False, "summary": f"Умение не выполнилось: {exc}"}
@@ -2140,14 +2027,6 @@ class Core:
             await self.broadcast({"type": "state", "state": "dialogue"})
             self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
             return
-        # Если модель не вызвала web_search, но пользователь просит поиск —
-        # делаем поиск сами и подмешиваем результат в ответ (fallback для
-        # моделей без поддержки tool calls, например nemotron).
-        search_q = self._search_intent(text)
-        if search_q:
-            search_res = await asyncio.to_thread(self._web_search, self.state, search_q)
-            if search_res.get("ok") and search_res.get("summary"):
-                reply.text = (reply.text or "").rstrip() + "\n\n" + search_res["summary"]
         saved = self.state.add_message("assistant", reply.text, reply.provider)
         speak_flag, audio_b64 = await self._reply_audio_payload(reply.text)
         await self.broadcast({"type": "state", "state": "speaking"})
@@ -2196,7 +2075,6 @@ class Core:
                 "weather_watch": self._weather_watch_list(),
                 "weather_geo": self.state.get_setting(
                     "weather_geo_enabled", "") == "1",
-                "searxng_url": self.state.get_setting("searxng_url", ""),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
@@ -2560,11 +2438,6 @@ class Core:
                                              ensure_ascii=False))
                 elif kind == "vosk-download":
                     await self._vosk_download(str(data.get("id") or ""), ws)
-                elif kind == "searxng":
-                    res = await asyncio.to_thread(
-                        self.set_searxng_url, str(data.get("url") or ""))
-                    await ws.send(json.dumps({"type": "searxng", **res},
-                                              ensure_ascii=False))
                 # --- Офлайн-слух (Vosk): стриминг микрофона в ядро --------
                 elif kind == "offline-start":
                     # Локальный Vosk (старое поведение).

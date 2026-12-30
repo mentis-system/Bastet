@@ -243,7 +243,6 @@ let selectedProviderForConfig = null;
 let providers = [];
 let byokPresets = null; // catalog from core hello (id -> preset)
 let byokPresetId = "custom";
-let currentSearxngUrl = ""; // URL экземпляра SearXNG для поиска в интернете
 let byokSavedUrl = "";
 let byokSavedModel = "";
 let voiceState = null; // {ears:[], voices:[], active_ears, active_voice}
@@ -1699,7 +1698,6 @@ function collectionConfig(providerId) {
     byok_key: v("cfgByokKey"),
     byok_model: v("cfgByokModel"),
   };
-  if (providerId === "searxng") return { searxng_url: v("cfgSearxngUrl") };
   if (providerId === "local") return { local_url: v("cfgLocalUrl") || "http://127.0.0.1:11434" };
   return {};
 }
@@ -1734,25 +1732,6 @@ function updateByokKeySavedHint() {
   }
 }
 
-// --- Поисковый движок (SearXNG / DuckDuckGo) ----------------------------
-
-function loadSearchEngineSettings() {
-  const el = document.getElementById("cfgSearchEngineUrl");
-  if (el) el.value = currentSearxngUrl;
-}
-
-function saveSearchEngineSettings() {
-  if (!wsOpen()) {
-    document.getElementById("searchEngineError").textContent = "Нет связи с ядром.";
-    document.getElementById("searchEngineError").hidden = false;
-    document.getElementById("searchEngineOk").hidden = true;
-    return;
-  }
-  const url = document.getElementById("cfgSearchEngineUrl").value.trim();
-  currentSearxngUrl = url; // запоминаем сразу, чтобы при возврате на вкладку не подставлялось старое значение
-  document.getElementById("cfgSearchEngineUrl").value = url;
-  ws.send(JSON.stringify({ type: "searxng", url }));
-}
 
 // --- Экран «Подключение»: пульт с телефона ------------------------------
 const phoneEls = {
@@ -1870,7 +1849,6 @@ els.nav.addEventListener("click", (e) => {
     }
     if (btn.dataset.view === "voice") requestPiperCatalog();
     if (btn.dataset.view === "ears") requestVoskCatalog();
-    if (btn.dataset.view === "search-engine") loadSearchEngineSettings();
   }
 });
 
@@ -2312,10 +2290,6 @@ els.themeToggle.addEventListener("click", () => {
   try { localStorage.setItem("bastet-theme", next); } catch (_) {}
 });
 
-// --- Поисковый движок: кнопки сохранения и проверки ---------------------
-document.getElementById("saveSearchEngineBtn")?.addEventListener("click", saveSearchEngineSettings);
-document.getElementById("probeSearchEngineBtn")?.addEventListener("click", saveSearchEngineSettings);
-
 function handleServerMessage(data) {
   switch (data.type) {
     case "hello":
@@ -2341,7 +2315,6 @@ function handleServerMessage(data) {
       if (data.weather_city && els.weatherCity) els.weatherCity.value = data.weather_city;
       if (Array.isArray(data.weather_watch)) renderWeatherWatch(data.weather_watch);
       if (data.weather_geo) setWeatherGeoUi(true);
-      if (data.searxng_url !== undefined) currentSearxngUrl = data.searxng_url || "";
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
@@ -2617,19 +2590,6 @@ function handleServerMessage(data) {
       break;
     case "cleared":
       els.messages.innerHTML = "";
-      break;
-    case "searxng":
-      if (data.ok) {
-        currentSearxngUrl = data.url || currentSearxngUrl;
-        document.getElementById("searchEngineOk").textContent = "Настройки сохранены.";
-        document.getElementById("searchEngineOk").hidden = false;
-        document.getElementById("searchEngineError").hidden = true;
-        setTimeout(() => { document.getElementById("searchEngineOk").hidden = true; }, 3000);
-      } else {
-        document.getElementById("searchEngineError").textContent = data.error || "Ошибка сохранения.";
-        document.getElementById("searchEngineError").hidden = false;
-        document.getElementById("searchEngineOk").hidden = true;
-      }
       break;
   }
 }

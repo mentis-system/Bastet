@@ -56,9 +56,9 @@ async def main() -> int:
                 hello = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
                 assert hello.get("type") == "hello", "no hello"
                 tools = {t["id"]: t for t in hello.get("tools", {}).get("tools", [])}
-                assert len(tools) == 9, f"ожидалось 9 умений, получено {len(tools)}"
+                assert len(tools) == 8, f"ожидалось 8 умений, получено {len(tools)}"
                 for tid in ("money_add", "reminder_set", "task_add", "calendar_list",
-                            "note_save", "client_note", "calc", "weather", "web_search"):
+                            "note_save", "client_note", "calc", "weather"):
                     assert tid in tools, f"нет умения {tid}"
                 assert tools["money_add"]["enabled"] and tools["money_add"]["ask"], \
                     "money_add по умолчанию включено со спросом разрешения"

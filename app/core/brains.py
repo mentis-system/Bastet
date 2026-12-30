@@ -83,7 +83,7 @@ BYOK_PRESETS: dict[str, dict] = {
             "nvidia/nemotron-3.5-decision-8b",
             "nvidia/nemotron-3.5-embed-8b",
         ],
-        "key_hint": "Ключ из build.nvidia.com → Get API Keys (бесплатный тариф). Нажмите «Проверить ключ» — подтянется полный список моделей Nvidia. Для поиска в интернете выберите модель, поддерживающую tool calling, и настройте SearXNG ниже.",
+        "key_hint": "Ключ из build.nvidia.com → Get API Keys (бесплатный тариф). Нажмите «Проверить ключ» — подтянется полный список моделей Nvidia.",
         "needs_key": True,
     },
     "ollama": {
@@ -221,10 +221,6 @@ class EchoBrain(BrainProvider):
             m = _re.search(r"погод\w*\s+в\s+([а-яёa-z\-\s]{2,40})", low)
             city = m.group(1).strip() if m else ""
             return [call("weather", {"city": city})]
-        if "web_search" in allowed:
-            m = _re.search(r"(?:найди в интернете|поищи в интернете|погугли)\s*[:\-]?\s*(.+)", low)
-            if m:
-                return [call("web_search", {"query": m.group(1).strip(" ?.!")})]
         if "money_add" in allowed:
             amount_m = _re.search(r"(\d+(?:[.,]\d+)?)", text)
             if amount_m:
