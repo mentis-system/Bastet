@@ -12,3 +12,6 @@ node_modules/
 test-results/
 playwright-report/
 app/smoke-*.txt
+
+# Memory bank — не попадает в коммерческую ветку
+memory_bank/
