@@ -73,6 +73,7 @@
       <button type="button" class="nav-item" data-view="brain">Мозг</button>
       <button type="button" class="nav-item" data-view="ears">Слух</button>
       <button type="button" class="nav-item" data-view="voice">Голос</button>
+      <button type="button" class="nav-item" data-view="search-engine">Поисковый движок</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Звук и поведение">Звук и поведение</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Оформление">Оформление</button>
       <button type="button" class="nav-item is-inactive" data-view="stub" data-stub="Возможности">Возможности</button>
@@ -354,6 +355,34 @@
           <button type="button" class="btn btn-ghost" id="voiceTestSpeakBtn">🔊 Прочитать тест</button>
         </div>
         <p class="mic-status muted" id="voiceTestStatus" role="status"></p>
+      </div>
+    </section>
+
+    <!-- Поисковый движок (SearXNG / DuckDuckGo) -->
+    <section class="view" id="view-search-engine" aria-label="Поисковый движок">
+      <p class="view-lead">Источник актуальной информации для запросов в интернете (курсы валют, цены, новости, факты). Это не источник интеллекта — это дополнение к выбранному мозгу. Когда модель с tool calling (например, gpt-4o-mini) решает выполнить поиск, запрос уходит в указанный ниже движок.</p>
+
+      <h2 class="subhead">Поисковый движок</h2>
+
+      <div class="card config-card">
+        <h3 class="card-title">Свой SearXNG</h3>
+        <p class="muted">SearXNG — открытая метапоисковая система. Она не хранит свою базу сайтов, а делает запросы к нескольким поисковикам одновременно (Google, Bing, DuckDuckGo и др.) и собирает результаты в одном списке.</p>
+        <div class="field">
+          <label for="cfgSearchEngineUrl">Адрес вашего SearXNG</label>
+          <input id="cfgSearchEngineUrl" type="text" placeholder="https://searxng.ваш-домен.com">
+          <p class="muted">Ключ API не нужен. Лимитов нет — вы contrôleirujete свой сервер. Если поле пустое, поиск идёт через DuckDuckGo (надёжность не гарантирована).</p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="saveSearchEngineBtn">Сохранить поисковый движок</button>
+          <button type="button" class="btn btn-ghost" id="probeSearchEngineBtn">Проверить соединение</button>
+        </div>
+        <p class="form-error" id="searchEngineError" role="alert" hidden></p>
+        <p class="form-ok" id="searchEngineOk" role="status" hidden></p>
+      </div>
+
+      <div class="card config-card">
+        <h4 class="card-title">Как проверить</h4>
+        <p class="muted">После сохранения попробуйте запросы: «курс доллара сегодня», «сколько стоит айфон 13 в Испании», «погода в Мадриде» (погоду лучше через инструмент weather, но поиск тоже найдёт).</p>
       </div>
     </section>
 

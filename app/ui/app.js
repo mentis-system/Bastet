@@ -215,6 +215,7 @@ const STATE_LABELS = {
   listening: "Слушаю…",
   thinking: "Думаю…",
   speaking: "Отвечаю…",
+  dialogue: "Диалог — слушаю следующий вопрос…",
   error: "Что-то пошло не так",
 };
 
@@ -242,6 +243,7 @@ let selectedProviderForConfig = null;
 let providers = [];
 let byokPresets = null; // catalog from core hello (id -> preset)
 let byokPresetId = "custom";
+let currentSearxngUrl = ""; // URL экземпляра SearXNG для поиска в интернете
 let byokSavedUrl = "";
 let byokSavedModel = "";
 let voiceState = null; // {ears:[], voices:[], active_ears, active_voice}
@@ -252,6 +254,62 @@ let recognition = null;
 let speakingNow = false;
 // Диалоговое окно после ответа: можно задать следующий вопрос без имени Kora.
 let dialogueMode = false;
+let dialogueClientTimer = null;        // клиентский таймер возврата к «жду имя»
+const DIALOG_CLIENT_TIMEOUT_MS = 60000; // имя нужно снова только через минуту тишины
+let currentAudio = null;               // текущий <audio> элемент серверного аудио (Piper)
+let bargeInRecognition = null;         // распознавание речи во время ответа (авто-перебивание)
+
+function startBargeInListener() {
+  if (bargeInRecognition || !speakingNow) return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  bargeInRecognition = new SR();
+  bargeInRecognition.lang = browserVoiceSettings.lang || "ru-RU";
+  bargeInRecognition.interimResults = true;
+  bargeInRecognition.continuous = true;
+  bargeInRecognition.maxAlternatives = 1;
+  bargeInRecognition.onresult = (ev) => {
+    let text = "";
+    for (let i = 0; i < ev.results.length; i++) {
+      const t = (ev.results[i] && ev.results[i][0] && ev.results[i][0].transcript || "").trim();
+      if (t) text = (text ? text + " " : "") + t;
+    }
+    if (text && text.length >= 2) {
+      stopBargeInListener();
+      bargeIn();
+      setTimeout(() => startListening(), 400);
+    }
+  };
+  bargeInRecognition.onend = () => {
+    bargeInRecognition = null;
+    if (speakingNow) setTimeout(startBargeInListener, 200);
+  };
+  try { bargeInRecognition.start(); } catch (_) { bargeInRecognition = null; }
+}
+
+function stopBargeInListener() {
+  if (bargeInRecognition) {
+    try { bargeInRecognition.stop(); } catch (_) {}
+    bargeInRecognition = null;
+  }
+}
+
+function stopDialogueClientTimer() {
+  if (dialogueClientTimer) {
+    clearTimeout(dialogueClientTimer);
+    dialogueClientTimer = null;
+  }
+}
+
+function startDialogueClientTimer() {
+  stopDialogueClientTimer();
+  dialogueClientTimer = setTimeout(() => {
+    dialogueClientTimer = null;
+    dialogueMode = false;
+    resumeWakeAfterSpeech();
+  }, DIALOG_CLIENT_TIMEOUT_MS);
+}
+
 // Устойчивость распознавания команды: epoch отсекает обработчики мёртвых
 // экземпляров, повторы тихо перезапускают «секундно умершее» распознавание.
 let listenEpoch = 0;
@@ -456,25 +514,35 @@ function speak(text) {
     const v = (browserVoices || []).find((x) => x.name === s.voiceName);
     if (v) utter.voice = v;
   }
-  utter.onstart = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); };
+  utter.onstart = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); startBargeInListener(); };
   utter.onend = utter.onerror = () => {
+    stopBargeInListener();
     speakingNow = false;
     updateSpeakUI();
-    resumeWakeAfterSpeech();
     sendDialogOpen();
     // Диалог: после ответа автоматически слушаем следующий вопрос без имени.
     if (dialogueMode && !offlineActive) {
-      dialogueMode = false;
+      stopDialogueClientTimer();
+      startDialogueClientTimer();
       setTimeout(() => startListening(), 600);
+      return; // в диалоге не переключаемся на «жду имя» — ждём вопрос в окне
     }
+    resumeWakeAfterSpeech();
   };
   window.speechSynthesis.speak(utter);
 }
 
 function stopSpeaking() {
+  stopBargeInListener();
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  if (currentAudio) {
+    try { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio.src = ""; } catch (_) {}
+    currentAudio = null;
+  }
   speakingNow = false;
   dialogueMode = false;
+  stopDialogueClientTimer();
+  resumeWakeAfterSpeech();
   updateSpeakUI();
 }
 
@@ -1666,6 +1734,26 @@ function updateByokKeySavedHint() {
   }
 }
 
+// --- Поисковый движок (SearXNG / DuckDuckGo) ----------------------------
+
+function loadSearchEngineSettings() {
+  const el = document.getElementById("cfgSearchEngineUrl");
+  if (el) el.value = currentSearxngUrl;
+}
+
+function saveSearchEngineSettings() {
+  if (!wsOpen()) {
+    document.getElementById("searchEngineError").textContent = "Нет связи с ядром.";
+    document.getElementById("searchEngineError").hidden = false;
+    document.getElementById("searchEngineOk").hidden = true;
+    return;
+  }
+  const url = document.getElementById("cfgSearchEngineUrl").value.trim();
+  currentSearxngUrl = url; // запоминаем сразу, чтобы при возврате на вкладку не подставлялось старое значение
+  document.getElementById("cfgSearchEngineUrl").value = url;
+  ws.send(JSON.stringify({ type: "searxng", url }));
+}
+
 // --- Экран «Подключение»: пульт с телефона ------------------------------
 const phoneEls = {
   status: $("#phoneStatus"),
@@ -1782,6 +1870,7 @@ els.nav.addEventListener("click", (e) => {
     }
     if (btn.dataset.view === "voice") requestPiperCatalog();
     if (btn.dataset.view === "ears") requestVoskCatalog();
+    if (btn.dataset.view === "search-engine") loadSearchEngineSettings();
   }
 });
 
@@ -1924,6 +2013,13 @@ function startListening() {
   recognition.onend = () => {
     if (epoch !== listenEpoch) return;
     if (listening) stopListening();
+    if (dialogueMode && dialogueClientTimer) {
+      // Ещё в диалоговом окне — слушаем следующий вопрос без имени.
+      setTimeout(() => startListening(), 500);
+    } else {
+      dialogueMode = false;
+      resumeWakeAfterSpeech();
+    }
   };
   try {
     recognition.start();
@@ -2216,6 +2312,10 @@ els.themeToggle.addEventListener("click", () => {
   try { localStorage.setItem("bastet-theme", next); } catch (_) {}
 });
 
+// --- Поисковый движок: кнопки сохранения и проверки ---------------------
+document.getElementById("saveSearchEngineBtn")?.addEventListener("click", saveSearchEngineSettings);
+document.getElementById("probeSearchEngineBtn")?.addEventListener("click", saveSearchEngineSettings);
+
 function handleServerMessage(data) {
   switch (data.type) {
     case "hello":
@@ -2241,6 +2341,7 @@ function handleServerMessage(data) {
       if (data.weather_city && els.weatherCity) els.weatherCity.value = data.weather_city;
       if (Array.isArray(data.weather_watch)) renderWeatherWatch(data.weather_watch);
       if (data.weather_geo) setWeatherGeoUi(true);
+      if (data.searxng_url !== undefined) currentSearxngUrl = data.searxng_url || "";
       if (data.brain_presets) fillByokPresets(data.brain_presets);
       if (data.voice) renderVoiceProviders(data.voice);
       updateSpeakUI();
@@ -2257,8 +2358,18 @@ function handleServerMessage(data) {
       // следующий вопрос без имени Kora. Включаем автоматическое прослушивание.
       if (data.state === "dialogue") {
         dialogueMode = true;
+        stopDialogueClientTimer();
+        startDialogueClientTimer();
         setWidgetState("dialogue");
+        // Сообщаем серверу открыть диалоговое окно (для оффлайн-сессии Vosk),
+        // чтобы следующий вопрос принимался без имени.
+        sendDialogOpen();
+        // Если голос выключен — начинаем слушать следующий вопрос сразу.
+        if (!speakEnabled && !offlineActive) {
+          setTimeout(() => startListening(), 600);
+        }
       } else if (data.state === "idle") {
+        stopDialogueClientTimer();
         dialogueMode = false;
         setWidgetState("idle");
       }
@@ -2267,10 +2378,15 @@ function handleServerMessage(data) {
       addMessage({ ...data.message, model: data.model });
       // speak=false only when server-side audio is actually being sent;
       // otherwise (browser voice OR server-synth fallback) speak=true.
-      if (data.speak !== false) speak(data.message.text);
-      // Озвучки не будет (голос выключен) — диалоговое окно открываем сразу.
-      if (data.speak !== false && !speakEnabled && offlineActive) {
-        sendDialogOpen();
+      const willSpeak = data.speak !== false;
+      if (willSpeak) speak(data.message.text);
+      // Диалоговое окно после ответа: следующий вопрос без имени.
+      stopDialogueClientTimer();
+      startDialogueClientTimer();
+      sendDialogOpen();
+      // Если озвучки не будет — начинаем слушать следующий вопрос сразу.
+      if (!willSpeak && !offlineActive) {
+        setTimeout(() => startListening(), 600);
       }
       break;
     case "interrupted":
@@ -2283,15 +2399,29 @@ function handleServerMessage(data) {
     case "audio": {
       const b64 = data.data || "";
       if (!b64) break;
+      // Останавливаем предыдущее аудио, если ещё играет (перебивание).
+      if (currentAudio) {
+        try { currentAudio.pause(); currentAudio.currentTime = 0; currentAudio.src = ""; } catch (_) {}
+      }
       const audio = new Audio("data:audio/wav;base64," + b64);
-      audio.onplaying = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); };
+      currentAudio = audio;
+      audio.onplaying = () => { speakingNow = true; updateSpeakUI(); pauseWakeForSpeech(); startBargeInListener(); };
       audio.onended = audio.onerror = () => {
+        stopBargeInListener();
+        if (currentAudio === audio) currentAudio = null;
         speakingNow = false;
         updateSpeakUI();
-        resumeWakeAfterSpeech();
         sendDialogOpen();
+        // Диалог: после серверного аудио слушаем следующий вопрос без имени.
+        if (dialogueMode && !offlineActive) {
+          stopDialogueClientTimer();
+          startDialogueClientTimer();
+          setTimeout(() => startListening(), 600);
+        } else {
+          resumeWakeAfterSpeech();
+        }
       };
-      audio.play().catch(() => { speakingNow = false; updateSpeakUI(); });
+      audio.play().catch(() => { if (currentAudio === audio) currentAudio = null; speakingNow = false; updateSpeakUI(); });
       break;
     }
     case "voice-preview": {
@@ -2443,14 +2573,24 @@ function handleServerMessage(data) {
       } else if (ev === "command") {
         updateOfflineEarsUi("Команда: «" + (data.text || "") + "»");
       } else if (ev === "timeout") {
-        if (offlineActive) updateOfflineEarsUi("Жду имя «Kora»…");
+        if (offlineActive) {
+          updateOfflineEarsUi("Жду имя «Kora»…");
+          dialogueMode = false;
+          stopDialogueClientTimer();
+          resumeWakeAfterSpeech();
+        }
       } else if (ev === "dialog_open") {
         if (offlineActive) {
           updateOfflineEarsUi("Отвечаю — слушаю следующий вопрос (" +
             (data.seconds || 30) + " с, продлевается, пока говоришь)…");
         }
       } else if (ev === "dialog_timeout") {
-        if (offlineActive) updateOfflineEarsUi("Жду имя «Kora»…");
+        if (offlineActive) {
+          updateOfflineEarsUi("Жду имя «Kora»…");
+          dialogueMode = false;
+          stopDialogueClientTimer();
+          resumeWakeAfterSpeech();
+        }
       } else if (ev === "error") {
         cleanupOfflineEars();
         updateOfflineEarsUi(data.text || "Ошибка офлайн-слуха.");
@@ -2477,6 +2617,19 @@ function handleServerMessage(data) {
       break;
     case "cleared":
       els.messages.innerHTML = "";
+      break;
+    case "searxng":
+      if (data.ok) {
+        currentSearxngUrl = data.url || currentSearxngUrl;
+        document.getElementById("searchEngineOk").textContent = "Настройки сохранены.";
+        document.getElementById("searchEngineOk").hidden = false;
+        document.getElementById("searchEngineError").hidden = true;
+        setTimeout(() => { document.getElementById("searchEngineOk").hidden = true; }, 3000);
+      } else {
+        document.getElementById("searchEngineError").textContent = data.error || "Ошибка сохранения.";
+        document.getElementById("searchEngineError").hidden = false;
+        document.getElementById("searchEngineOk").hidden = true;
+      }
       break;
   }
 }
@@ -3004,7 +3157,7 @@ function updateOfflineEarsUi(statusText) {
 // Ответ досказан → ядро открывает диалоговое окно: следующий вопрос
 // прозвучит без имени (30 с по умолчанию, продлевается речью).
 function sendDialogOpen() {
-  if (offlineActive && wsOpen()) {
+  if (wsOpen()) {
     ws.send(JSON.stringify({ type: "offline-dialog-open" }));
   }
 }

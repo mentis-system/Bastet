@@ -35,9 +35,9 @@ WAKE_RE = re.compile(
     re.IGNORECASE)
 SILENCE_PEAK = 400          # пик |Int16|; ниже — тишина, не кормим Vosk
 COMMAND_TIMEOUT_SEC = 10.0  # ждём команду после одного имени
-DIALOG_TIMEOUT_SEC = 30.0   # диалоговое окно после ответа (как у Siri:
-                            # 5–8 с у Google/Alexa — мало для разговора,
-                            # 30–60 с — открытое окно; настраивается)
+DIALOG_TIMEOUT_SEC = 60.0   # диалоговое окно после ответа: имя нужно только
+                            # один раз, затем вопрос-ответ-вопрос пока не смолкнет
+                            # на минуту (настраивается через offline_dialog_timeout)
 QUEUE_LIMIT = 200           # защита от раздувания очереди при отставании
 
 _TICK = object()
@@ -251,9 +251,11 @@ class OfflineEarsSession:
                 self._deliver(after)
             else:
                 self._deliver(text)
-            # Новое окно откроется, когда клиент доскажет ответ
-            # (offline-dialog-open), — иначе не «зовём» её дважды.
-            self._state = "idle"
+            # Оставляем диалоговое окно открытым: следующий вопрос тоже
+            # принимаем без имени. Закрыться оно должно само по истечении
+            # диалогового таймаута (см. _run / _process_audio).
+            self._state = "dialogue"
+            self._deadline = time.time() + self._dialog_timeout
 
     def _deliver(self, text: str) -> None:
         self._emit({"type": "offline-ear", "event": "command", "text": text})

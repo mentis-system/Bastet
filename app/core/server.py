@@ -1499,7 +1499,7 @@ class Core:
     def set_searxng_url(self, url: str) -> dict:
         """Сохраняет URL экземпляра SearXNG для поиска в интернете."""
         self.state.set_setting("searxng_url", (url or "").strip())
-        return {"ok": True}
+        return {"ok": True, "url": self.state.get_setting("searxng_url", "")}
 
     # --- Вкладка «Погода» (тот же wttr.in, что и умение «Руки») -------------
     WEATHER_CACHE_SECONDS = 900.0  # 15 минут: wttr.in не дёргаем на каждый взгляд
@@ -2105,7 +2105,8 @@ class Core:
             if audio_b64:
                 await self.broadcast({"type": "audio", "format": "wav",
                                       "sample_rate": 22050, "data": audio_b64})
-            await self.broadcast({"type": "state", "state": "idle"})
+            await self.broadcast({"type": "state", "state": "dialogue"})
+            self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
             return
         await self.broadcast({"type": "state", "state": "thinking"})
         brain = self.brains.get(self.active_id, self.brains["echo"])
@@ -2120,7 +2121,8 @@ class Core:
         reply = await asyncio.to_thread(brain.reply, text, history, tool_defs)
         if reply.error:
             await self.broadcast({"type": "error", "text": reply.error, "provider": reply.provider})
-            await self.broadcast({"type": "state", "state": "idle"})
+            await self.broadcast({"type": "state", "state": "dialogue"})
+            self._dialogue_deadline = time.time() + self._offline_dialog_timeout()
             return
         if reply.tool_calls:
             answer, provider, model = await self._run_tool_calls(
@@ -2194,6 +2196,7 @@ class Core:
                 "weather_watch": self._weather_watch_list(),
                 "weather_geo": self.state.get_setting(
                     "weather_geo_enabled", "") == "1",
+                "searxng_url": self.state.get_setting("searxng_url", ""),
                 "active_brain": self.active_id,
                 "state": "idle",
             }, ensure_ascii=False))
