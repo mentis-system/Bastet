@@ -2,7 +2,8 @@
    Light theme under [data-theme="light"].
    Components must use these custom properties, never raw hex. */
 :root {
-  --color-bg: #14161a;
+  --color-bg: #0F1C2E;
+  --color-bg-gradient: linear-gradient(180deg, #0F1C2E 0%, #14213D 50%, #0F1C2E 100%);
   --color-surface: #1c1f24;
   --color-surface-2: #23272f;
   --color-border: #2e333c;

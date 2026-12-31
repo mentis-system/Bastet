@@ -5,7 +5,7 @@
 
 body {
   margin: 0;
-  background: var(--color-bg);
+  background: var(--color-bg-gradient, var(--color-bg));
   color: var(--color-text);
   font: var(--text-base) var(--font-sans);
 }
