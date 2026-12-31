@@ -86,13 +86,19 @@ async def _http_response(connection, path: str) -> Response:
         response = connection.respond(404, "Not Found")
         response.headers["Content-Type"] = "text/plain; charset=utf-8"
         return response
-    ext = file_path.suffix.lower()
-    # Бинарные файлы (картинки, шрифты) не отдаём через этот обработчик
-    if ext in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg", ".woff", ".woff2", ".ttf", ".wav", ".mp3", ".ogg"}:
-        response = connection.respond(404, "Not Found")
-        response.headers["Content-Type"] = "text/plain; charset=utf-8"
-        return response
     data = file_path.read_bytes()
+    ext = file_path.suffix.lower()
+    mime, _ = mimetypes.guess_type(str(file_path))
+    if mime is None:
+        mime = "application/octet-stream"
+    # Бинарные файлы отдаём как есть через Response с телом bytes
+    if ext in {".glb", ".gltf"}:
+        glb_mime = "model/gltf-binary" if ext == ".glb" else "model/gltf+json"
+        text = data.decode("latin-1")
+        response = connection.respond(200, text)
+        response.headers["Content-Type"] = glb_mime
+        response.headers["Cache-Control"] = "no-cache"
+        return response
     mime, _ = mimetypes.guess_type(str(file_path))
     if mime is None:
         mime = "application/octet-stream"
@@ -483,6 +489,8 @@ class Core:
 
 
 async def main() -> None:
+    from core.static_server import start_static_server
+    start_static_server(8081)
     core = Core()
     await core._run_server()
 

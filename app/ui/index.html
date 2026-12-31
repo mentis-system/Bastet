@@ -99,7 +99,16 @@
     <section class="view is-visible" id="view-chat" aria-label="Диалог с помощником">
       <div class="chat-layout">
         <div class="widget card">
-          <div class="orb orb-idle" id="orb" aria-hidden="true"><span class="orb-core"></span></div>
+          <div class="orb3d" id="orb3d" aria-hidden="true">
+            <model-viewer
+              src="http://127.0.0.1:8081/assets/models/ally_pretty_beautiful_face_head_model_with_hair.glb"
+              alt="Kora"
+              auto-rotate
+              camera-controls
+              shadow-effect="soft"
+              style="width: 140px; height: 140px; border-radius: 50%; overflow: hidden; background: var(--color-surface);">
+            </model-viewer>
+          </div>
           <p class="widget-state" id="widgetState" role="status">Готово к разговору</p>
           <div class="voice-widget-panel">
             <p class="widget-hint" id="voiceWidgetHint">Голос: браузерный контур (Web Speech). Офлайн Vosk/Piper подключаются в «Настройки» → «Слух» и «Голос».</p>
@@ -1008,7 +1017,8 @@
   <button type="button" class="btn btn-primary alarm-stop-btn" id="alarmStopBtn">Выключить</button>
 </div>
 
-<script src="app.js?v=4"></script>
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.4.0/model-viewer.min.js"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
 

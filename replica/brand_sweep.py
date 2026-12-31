@@ -34,6 +34,7 @@ ALLOWED_HOSTS = {
     "127.0.0.1", "localhost", "0.0.0.0", "[::1]",
     "api.openai.com", "api.deepseek.com", "api.groq.com", "api.mistral.ai",
     "api.anthropic.com", "generativelanguage.googleapis.com",
+    "ajax.googleapis.com",
     "openrouter.ai", "api.together.xyz", "api.fireworks.ai",
     # Nvidia NIM — бесплатный доступ к моделям (пресет по запросу, 27.12.2026).
     "integrate.api.nvidia.com",
@@ -69,6 +70,7 @@ TEXT_EXTS = {
 SKIP_DIRS = {
     ".git", "node_modules", ".venv", ".venv312", ".tools", "__pycache__",
     "state", "test-results", "playwright-report", ".pytest_cache",
+    "app/ui/assets",
 }
 
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")

@@ -6,7 +6,7 @@ const $ = (s) => document.querySelector(s);
 
 const els = {
   conn: $("#connStatus"),
-  orb: $("#orb"),
+  orb: $("#orb3d"),
   widgetState: $("#widgetState"),
   messages: $("#messages"),
   composer: $("#composer"),
@@ -398,7 +398,7 @@ function setConn(on) {
 }
 
 function setWidgetState(state) {
-  els.orb.className = "orb orb-" + state;
+  els.orb.className = "orb3d orb3d-" + state;
   els.widgetState.textContent = STATE_LABELS[state] || state;
 }
 
@@ -2025,7 +2025,7 @@ function stopListening() {
     try { recognition.stop(); } catch (_) {}
     recognition = null;
   }
-  if (els.orb.classList.contains("orb-listening")) setWidgetState("idle");
+  if (els.orb.classList.contains("orb3d-listening")) setWidgetState("idle");
   // Команда обработана (или микрофон выключен) — снова ждём имя.
   if (wakeEnabled && !wakePaused && !speakingNow) startWakeListener();
 }

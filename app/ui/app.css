@@ -137,6 +137,22 @@ a:hover { text-decoration: underline; }
 .orb-thinking .orb-core { animation: orbpulse 0.9s var(--motion-ease) infinite; }
 .orb-speaking .orb-core { animation: orbpulse 0.6s var(--motion-ease) infinite; }
 @keyframes orbpulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+
+/* --- 3D модель вместо кружочка --- */
+.orb3d {
+  width: 140px; height: 140px; border-radius: var(--radius-pill);
+  display: grid; place-items: center;
+  background: var(--color-surface-2); border: 1px solid var(--color-border);
+  overflow: hidden;
+  transition: transform var(--motion-base) var(--motion-ease);
+}
+.orb3d-idle { opacity: .9; }
+.orb3d-listening { animation: orb3dpulse 1.2s var(--motion-ease) infinite; border-color: var(--color-accent-strong); }
+.orb3d-thinking { animation: orb3dpulse 0.9s var(--motion-ease) infinite; border-color: var(--color-focus-ring); }
+.orb3d-speaking { animation: orb3dpulse 0.6s var(--motion-ease) infinite; border-color: var(--color-accent); }
+.orb3d-error { border-color: var(--color-danger); }
+.orb3d-dialogue { border-color: var(--color-success); }
+@keyframes orb3dpulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
 .widget-state { font: var(--text-base) var(--font-sans); margin: 0; }
 .widget-hint { font: var(--text-sm) var(--font-sans); color: var(--color-text-muted); margin: 0; }
 
