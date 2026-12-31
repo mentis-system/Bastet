@@ -15,3 +15,59 @@ app/smoke-*.txt
 
 # Memory bank — не попадает в коммерческую ветку
 memory_bank/
+
+# Build artefacts
+build/
+build2.log
+build.log
+compile.log
+Bastet.spec
+launcher.spec
+Bastet-portable-1.0.0.tar.gz
+Bastet-portable-1.0.0.zip
+portable_clean/
+output/
+python-embed/
+models/
+installer.iss
+create_zip.ps1
+make_zip.py
+make_portable.py
+rebuild_zip.py
+zip_portable.py
+build_launcher.bat
+create_shortcut.ps1
+install_deps.bat
+launcher.c
+launcher.py
+download_vosk.py
+find_line.py
+restart_core.ps1
+restore_app.py
+new_section.html
+README.txt
+_smoke_final.txt
+_smoke_latest.txt
+app/tools-smoke-out.txt
+app/check_syntax.py
+app/fix_indent.py
+app/fix_indent2.py
+test_direct.py
+test_final.py
+tools/fetch_models.ps1
+
+# Logs
+server.log
+server_err.log
+server-err.log
+sizes.txt
+
+# Icons and assets (untracked builds)
+app/ui/icons/icon.ico
+
+# Misc
+test-results/
+playwright-report/
+
+# Strange temp file from broken activation script
+*s -ExecutionPolicy RemoteSigned*
