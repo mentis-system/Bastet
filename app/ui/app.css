@@ -92,6 +92,7 @@ a:hover { text-decoration: underline; }
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   padding: var(--space-6);
+  margin-bottom: var(--space-4);
 }
 .card-title { font: var(--text-lg) var(--font-sans); margin: 0 0 var(--space-4); }
 
