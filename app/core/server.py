@@ -112,7 +112,9 @@ async def _process_request(connection, request: Request) -> Optional[Response]:
     if "websocket" in (request.headers.get("Upgrade") or "").lower():
         return None
     # Обычный HTTP — отдаём статику или 404
-    return await _http_response(connection, request.path)
+    # Отрезаем query string (?v=2 и т.п.) перед поиском файла
+    clean_path = request.path.split("?", 1)[0]
+    return await _http_response(connection, clean_path)
 
 
 class Core:

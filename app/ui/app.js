@@ -1052,8 +1052,8 @@ function requestPlanner() {
 }
 
 function renderCalendar() {
-  if (!plannerData || calYear == null) return;
-  const monthInfo = plannerData.month || {};
+  if (calYear == null) return;
+  const monthInfo = plannerData && plannerData.month ? plannerData.month : {};
   const events = monthInfo.events || [];
   const byDay = {};
   events.forEach((ev) => {
@@ -1831,6 +1831,14 @@ function showView(name, title) {
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.classList.toggle("is-active", b.dataset.view === name);
   });
+  if (name === "planner") {
+    const now = new Date();
+    calYear = now.getFullYear();
+    calMonth = now.getMonth() + 1;
+    selectedDay = isoDay(now);
+    renderCalendar();
+    renderDayList();
+  }
 }
 
 els.nav.addEventListener("click", (e) => {
@@ -1852,8 +1860,7 @@ els.nav.addEventListener("click", (e) => {
     }
     if (btn.dataset.view === "voice") requestPiperCatalog();
     if (btn.dataset.view === "ears") requestVoskCatalog();
-  }
-});
+  });
 
 els.fab.addEventListener("click", () => {
   showView("chat", "Диалог с Kora");
@@ -3724,4 +3731,6 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   renderIdeas();
   connect();
 })();
+
+
 
