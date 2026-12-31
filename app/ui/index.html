@@ -27,7 +27,8 @@
       <span class="nav-group-title">Планировщик</span>
       <button type="button" class="nav-item" data-view="planner">Календарь</button>
       <button type="button" class="nav-item" data-view="tasks">Задачи</button>
-      <button type="button" class="nav-item" data-view="reminders">Напоминания и будильники</button>
+      <button type="button" class="nav-item" data-view="reminders">Напоминания
+      <button type="button" class="nav-item" data-view="alarms">Будильник</button>
       <button type="button" class="nav-item" data-view="weather">Погода</button>
 
       <span class="nav-group-title">Финансы</span>
@@ -472,6 +473,56 @@
           </div>
           <p class="form-error" id="reminderError" role="alert" hidden></p>
           <p class="muted" id="reminderStatus" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- S09 будильники (F03) -->
+    <section class="view" id="view-alarms" aria-label="Будильники">
+      <p class="view-lead">Будильники. Срабатывают в заданное время, повторяются по дням недели, могут быть отложены.</p>
+
+      <div class="card">
+        <div class="planner-head">
+          <h3 class="card-title">Будильники</h3>
+          <p class="muted" id="alarmCounts"></p>
+        </div>
+        <div id="alarmList" class="reminder-list"><p class="muted">Будильников пока нет.</p></div>
+      </div>
+
+      <div class="card config-card">
+        <h3 class="card-title">Новый будильник</h3>
+        <form id="alarmForm">
+          <div class="field">
+            <label for="alarmTime">Время</label>
+            <input id="alarmTime" type="time">
+            <label for="alarmLabel">Подпись</label>
+            <input id="alarmLabel" type="text" maxlength=\"100\" placeholder=\"Подняться\">
+            <label for="alarmRepeat">Повтор</label>
+            <select id="alarmRepeat">
+              <option value=\"none\">Один раз</option>
+              <option value=\"daily\">Каждый день</option>
+              <option value=\"weekdays\">Будние дни</option>
+              <option value=\"weekends\">Выходные</option>
+              <option value=\"custom\">По дням недели</option>
+            </select>
+            <div id="alarmDaysRow" hidden>
+              <label>Дни недели</label>
+              <div class="check-row">
+                <label><input type=\"checkbox\" value=\"mon\"> Пн</label>
+                <label><input type=\"checkbox\" value=\"tue\"> Вт</label>
+                <label><input type=\"checkbox\" value=\"wed\"> Ср</label>
+                <label><input type=\"checkbox\" value=\"thu\"> Чт</label>
+                <label><input type=\"checkbox\" value=\"fri\"> Пт</label>
+                <label><input type=\"checkbox\" value=\"sat\"> Сб</label>
+                <label><input type=\"checkbox\" value=\"sun\"> Вс</label>
+              </div>
+            </div>
+          </div>
+          <div class=\"actions\">
+            <button type=\"submit\" class=\"btn btn-primary\">Поставить</button>
+          </div>
+          <p class=\"form-error\" id=\"alarmError\" role=\"alert\" hidden></p>
+          <p class=\"muted\" id=\"alarmStatus\" role=\"status\"></p>
         </form>
       </div>
     </section>

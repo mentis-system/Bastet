@@ -3711,8 +3711,8 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   } catch (_) {}
   setConn(false);
   const hashView = (location.hash || "").replace("#", "");
-  if (["chat", "brain", "voice", "planner", "finance-personal", "memory", "reminders"].includes(hashView)) {
-    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные", memory: "Память и душа", reminders: "Напоминания" };
+  if (["chat", "brain", "voice", "planner", "finance-personal", "memory", "reminders", "alarms"].includes(hashView)) {
+    const titles = { brain: "Мозг", voice: "Слух", planner: "Календарь", "finance-personal": "Личные", memory: "Память и душа", reminders: "Напоминания", alarms: "Будильник" };
     showView(hashView, titles[hashView] || "Диалог с Kora");
   }
   els.evDate.value = isoDay(new Date());
