@@ -1072,24 +1072,27 @@ function renderCalendar() {
     const cellDate = new Date(calYear, calMonth - 1, 1 - lead + i);
     const key = isoDay(cellDate);
     const outside = cellDate.getMonth() !== calMonth - 1;
+    const dayOfWeek = cellDate.getDay(); // 0=Вс, 1=Пн, ... 6=Сб
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
     const dayEvents = byDay[key] || [];
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "cal-cell" +
       (outside ? " is-outside" : "") +
+      (isWeekend ? " is-weekend" : "") +
       (key === todayStr ? " is-today" : "") +
-      (key === selectedDay ? " is-selected" : "");
+      (key === selectedDay ? " is-selected" : "") +
+      (dayEvents.length ? " has-events" : "");
     btn.dataset.day = key;
-    btn.setAttribute("aria-label", fmtDayRu(key) + (dayEvents.length ? ", дел: " + dayEvents.length : ""));
+    btn.setAttribute("aria-label", fmtDayRu(key) + (dayEvents.length ? ", событий: " + dayEvents.length : ""));
     const dayNum = document.createElement("span");
     dayNum.className = "cal-day";
     dayNum.textContent = String(cellDate.getDate());
     btn.appendChild(dayNum);
     if (dayEvents.length) {
-      const cnt = document.createElement("span");
-      cnt.className = "cal-count";
-      cnt.textContent = "дел: " + dayEvents.length;
-      btn.appendChild(cnt);
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      btn.appendChild(dot);
     }
     btn.addEventListener("click", () => {
       selectedDay = key;

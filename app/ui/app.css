@@ -216,16 +216,24 @@ a:hover { text-decoration: underline; }
 .cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-1); }
 .cal-weekdays { color: var(--color-text-muted); font: var(--text-sm) var(--font-sans); text-align: center; margin-bottom: var(--space-1); }
 .cal-cell {
-  min-height: 52px; padding: var(--space-2); text-align: left; cursor: pointer;
+  min-height: 56px; padding: var(--space-2); text-align: center; cursor: pointer;
   background: var(--color-bg); color: var(--color-text);
   border: 1px solid var(--color-border); border-radius: var(--radius-md);
   font: var(--text-base) var(--font-sans);
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-1);
 }
-.cal-cell.is-outside { color: var(--color-text-muted); }
-.cal-cell.is-today { border-color: var(--color-accent); }
+.cal-cell.is-outside { color: var(--color-text-muted); opacity: .55; }
+.cal-cell.is-weekend { color: var(--color-accent-strong); }
+.cal-cell.is-today { border-color: var(--color-accent); box-shadow: var(--shadow-card); }
 .cal-cell.is-selected { background: var(--color-surface-2); border-color: var(--color-accent-strong); }
-.cal-cell .cal-day { display: block; font: var(--text-sm) var(--font-sans); }
-.cal-cell .cal-count { display: block; color: var(--color-text-muted); font: var(--text-xs) var(--font-sans); margin-top: var(--space-1); }
+.cal-cell.has-events { position: relative; }
+.cal-cell .cal-day { font: var(--text-base) var(--font-sans); font-weight: 600; }
+.cal-cell .dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent-strong);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+.cal-cell .cal-count { display: none; }
+.cal-weekdays span:last-child, .cal-weekdays span:nth-last-child(2) { color: var(--color-accent-strong); }
 .day-list, .money-list { display: flex; flex-direction: column; gap: var(--space-2); }
 .day-item, .money-item {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
