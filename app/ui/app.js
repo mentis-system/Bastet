@@ -1065,7 +1065,7 @@ function renderCalendar() {
   const lead = (first.getDay() + 6) % 7; // Monday-first offset
   const daysInMonth = new Date(calYear, calMonth, 0).getDate();
   const prevDays = new Date(calYear, calMonth - 1, 0).getDate();
-  const todayStr = plannerData.today || isoDay(new Date());
+  const todayStr = plannerData && plannerData.today ? plannerData.today : isoDay(new Date());
   els.calGrid.innerHTML = "";
   const totalCells = Math.ceil((lead + daysInMonth) / 7) * 7;
   for (let i = 0; i < totalCells; i++) {
@@ -1860,7 +1860,8 @@ els.nav.addEventListener("click", (e) => {
     }
     if (btn.dataset.view === "voice") requestPiperCatalog();
     if (btn.dataset.view === "ears") requestVoskCatalog();
-  });
+  }
+});
 
 els.fab.addEventListener("click", () => {
   showView("chat", "Диалог с Kora");
